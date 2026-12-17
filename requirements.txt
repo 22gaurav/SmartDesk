@@ -20,3 +20,5 @@ comtypes>=1.4; sys_platform == "win32"    # Explorer desktop icon positions (IFo
 # development / packaging
 pytest>=8.0
 pyinstaller>=6.6; sys_platform == "darwin" or sys_platform == "win32"
+# setuptools 81+ drops pkg_resources APIs that PyInstaller's runtime hook still uses.
+setuptools<81; sys_platform == "darwin" or sys_platform == "win32"

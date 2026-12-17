@@ -90,9 +90,12 @@ jobs:
           python-version: "3.11"
           cache: pip
       - name: Install dependencies
+        # --prefer-binary: newer PyMuPDF releases ship no Intel-Mac wheels; use the
+        # newest version that has one instead of compiling for 20+ minutes.
         run: |
           python -m pip install --upgrade pip wheel
-          python -m pip install -r requirements.txt
+          python -m pip install --prefer-binary -r requirements.txt
+          python -m pip list | grep -i -E "^(torch|numpy|pymupdf|sentence|transformers|faiss|setuptools|pyinstaller) "
       - name: Tests
         run: python -m pytest -q tests
       - name: Build with PyInstaller
