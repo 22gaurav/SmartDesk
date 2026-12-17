@@ -186,7 +186,8 @@ def _make_item(entry: os.DirEntry, root: Path, sample_folders: bool) -> ScanItem
     path = Path(entry.path)
     rel = os.path.relpath(entry.path, root)
     common = dict(path=path, name=entry.name, size=st.st_size, mtime=st.st_mtime,
-                  inode=st.st_ino, relative=rel)
+                  # DirEntry.stat() leaves st_ino at 0 on Windows; inode() fetches the real one.
+                  inode=st.st_ino or entry.inode(), relative=rel)
     if entry.is_symlink():
         return ScanItem(kind=ItemKind.ALIAS, category="alias", is_protected=True, **common)
     if entry.is_dir(follow_symlinks=False):
