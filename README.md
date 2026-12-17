@@ -14,7 +14,7 @@ Everything runs locally. An LLM is optional: you can use Ollama on your computer
 
 Get the latest version from **[Releases](https://github.com/22gaurav/SmartDesk/releases/latest)**: `SmartDeskAI-macOS-AppleSilicon.zip`, `SmartDeskAI-macOS-Intel.zip` or `SmartDeskAI-windows-x64.zip`. The release page has the first-launch steps (macOS **Privacy & Security → Open Anyway**, Windows **More info → Run anyway**) and the permissions to allow. They're also in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-Maintainers: pushing a tag such as `v1.0.1` builds and tests all three versions on GitHub Actions and publishes the release.
+Maintainers: to publish a new version, set `VERSION` (for example `1.0.1`) and push `main` to the `release` branch (`git push origin main:release`), or push a tag such as `v1.0.1`. GitHub Actions builds and tests all three versions, then publishes the release with the notes from `RELEASE_NOTES.md`.
 
 ---
 

@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, release]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -123,8 +123,10 @@ jobs:
           path: ${{ matrix.zip }}
           retention-days: 30
 
+  # Publishes a GitHub Release when a v* tag is pushed, or when the `release` branch is
+  # pushed (the tag is then created from the VERSION file).
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release'
     needs: [tests-linux, windows, macos]
     runs-on: ubuntu-latest
     permissions:
@@ -136,8 +138,15 @@ jobs:
           path: assets
           merge-multiple: true
       - run: ls -la assets
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag="v$(tr -d '[:space:]' < VERSION)"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
-          name: SmartDesk AI ${{ github.ref_name }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: SmartDesk AI ${{ steps.version.outputs.tag }}
           body_path: RELEASE_NOTES.md
           files: assets/*.zip
