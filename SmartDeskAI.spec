@@ -1,0 +1,67 @@
+# PyInstaller spec for SmartDesk AI.
+#   macOS:   ./build.sh       -> dist/SmartDesk AI.app   (Apple Silicon)
+#   Windows: .\build.ps1      -> dist\SmartDesk AI\SmartDesk AI.exe
+# PyInstaller cannot cross-compile: build each platform on that platform.
+import sys
+
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+IS_MAC = sys.platform == "darwin"
+IS_WIN = sys.platform == "win32"
+
+hidden = (collect_submodules("sentence_transformers") + collect_submodules("sklearn.cluster")
+          + ["faiss", "fitz", "pymupdf", "docx", "pptx", "openpyxl", "pillow_heif"])
+if IS_MAC:
+    hidden += ["keyring.backends.macOS", "AppKit", "Foundation"]
+if IS_WIN:
+    hidden += ["keyring.backends.Windows", "win32ctypes.core", "comtypes",
+               "integrations.windows_desktop",
+               # faiss picks its AVX2/AVX512 build at runtime via importlib
+               "faiss.swigfaiss_avx2", "faiss.swigfaiss_avx512", "faiss.swigfaiss_avx512_spr"]
+datas = collect_data_files("sentence_transformers") + collect_data_files("transformers",
+                                                                         include_py_files=False)
+# transformers imports kernels, which reads a bundled JSON file at import time; without it
+# the AI model silently fails to load in the packaged app.
+datas += collect_data_files("kernels")
+
+a = Analysis(
+    ["main.py"],
+    pathex=["."],
+    hiddenimports=hidden,
+    datas=datas,
+    excludes=["tkinter", "matplotlib", "IPython", "PySide6.QtWebEngineCore",
+              "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick3D",
+              "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SmartDesk AI",
+          console=False, target_arch="arm64" if IS_MAC else None, codesign_identity=None,
+          version="version_info.txt" if IS_WIN else None)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SmartDesk AI")
+
+if IS_MAC:
+    app = BUNDLE(
+        coll,
+        name="SmartDesk AI.app",
+        bundle_identifier="ai.smartdesk.organizer",
+        info_plist={
+            "CFBundleName": "SmartDesk AI",
+            "CFBundleDisplayName": "SmartDesk AI",
+            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleVersion": "1.0.0",
+            "LSMinimumSystemVersion": "12.0",
+            "NSHighResolutionCapable": True,
+            "NSRequiresAquaSystemAppearance": False,
+            "NSDesktopFolderUsageDescription":
+                "SmartDesk AI reads your Desktop to suggest folders and a tidy icon layout. "
+                "Nothing is moved without your approval.",
+            "NSDocumentsFolderUsageDescription":
+                "SmartDesk AI organizes folders you choose inside Documents.",
+            "NSDownloadsFolderUsageDescription":
+                "SmartDesk AI organizes folders you choose inside Downloads.",
+            "NSAppleEventsUsageDescription":
+                "SmartDesk AI asks Finder to read and set desktop icon positions when you "
+                "apply a layout.",
+        },
+    )

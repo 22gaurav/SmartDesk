@@ -1,0 +1,106 @@
+"""SmartDesk AI – intelligent desktop and folder organizer for macOS and Windows.
+
+Run:  python main.py            (real Desktop, macOS or Windows 10/11)
+      python main.py --demo     (generated sample desktop, simulated Finder/Explorer)
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import multiprocessing
+import os
+import sys
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+# Make the package importable when run as a script or from a PyInstaller bundle.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+
+def setup_logging() -> None:
+    from storage.database import log_dir
+
+    handler = RotatingFileHandler(log_dir() / "smartdesk.log", maxBytes=1_000_000, backupCount=3)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler, logging.StreamHandler()])
+
+
+def selftest(out: Path) -> int:
+    """Load the AI stack inside the packaged app and write a JSON report.
+
+    Catches packaging problems (missing data files, clashing OpenMP runtimes between
+    faiss and torch) that only show up in a frozen build.
+    """
+    import json
+    import traceback
+
+    report: dict = {"platform": sys.platform, "frozen": bool(getattr(sys, "frozen", False))}
+    try:
+        import numpy as np
+
+        from core.embedder import SentenceTransformerEmbedder
+        import faiss
+
+        vecs = np.asarray(SentenceTransformerEmbedder().encode(["invoice for march", "march invoice",
+                                        "beach holiday photo"]), dtype="float32")
+        faiss.normalize_L2(vecs)
+        index = faiss.IndexFlatIP(vecs.shape[1])
+        index.add(vecs)
+        scores, ids = index.search(vecs[:1], 3)
+        report.update(ok=bool(ids[0][1] == 1), dim=int(vecs.shape[1]),
+                      nearest=ids[0].tolist(), scores=[round(float(x), 3) for x in scores[0]])
+        if sys.platform == "win32":
+            from integrations.windows_desktop import WindowsDesktopBridge
+
+            report["desktop"] = str(WindowsDesktopBridge().desktop)
+    except Exception:
+        report.update(ok=False, error=traceback.format_exc())
+    out.write_text(json.dumps(report, indent=2))
+    return 0 if report.get("ok") else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="SmartDesk AI")
+    parser.add_argument("--demo", action="store_true", help="use a generated sample desktop")
+    parser.add_argument("--screenshot", metavar="PNG", help=argparse.SUPPRESS)
+    parser.add_argument("--selftest", metavar="JSON", help=argparse.SUPPRESS)
+    args, _ = parser.parse_known_args(argv)
+
+    setup_logging()
+    if args.selftest:                         # used by CI on the packaged app
+        return selftest(Path(args.selftest))
+    from PySide6.QtWidgets import QApplication
+
+    from ui.context import AppContext
+    from ui.main_window import MainWindow, apply_theme
+
+    if sys.platform == "win32":
+        # Own taskbar identity (otherwise Windows groups the window under python.exe).
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SmartDeskAI.Organizer")
+        except Exception:
+            pass
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("SmartDesk AI")
+    app.setOrganizationName("SmartDeskAI")
+    if sys.platform != "darwin":
+        app.setStyle("Fusion")
+    ctx = AppContext.create(demo=args.demo)
+    apply_theme(app, ctx.settings.theme)
+    window = MainWindow(ctx)
+    window.show()
+    if args.screenshot:                       # used for automated UI smoke checks
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(800, lambda: (window.grab().save(args.screenshot), app.quit()))
+    return app.exec()
+
+
+if __name__ == "__main__":
+    # Python's multiprocessing helpers relaunch this executable in the packaged app;
+    # without this, a Smart Scan would open a second SmartDesk AI window.
+    multiprocessing.freeze_support()
+    sys.exit(main())

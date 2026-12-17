@@ -1,0 +1,83 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write    # attach the Windows zip to tagged releases
+
+jobs:
+  tests-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Qt system libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Install (without the AI model stack)
+        run: |
+          grep -v -E "^(sentence-transformers|pyinstaller)" requirements.txt > req-ci.txt
+          python -m pip install -r req-ci.txt
+      - run: python -m pytest -q tests
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies (CPU PyTorch)
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+      - name: Tests (incl. real Explorer, Credential Manager and no-replace rename)
+        env:
+          SMARTDESK_WIN_IT_WRITE: "1"
+        run: python -m pytest -v tests
+      - name: Build with PyInstaller
+        run: python -m PyInstaller --noconfirm SmartDeskAI.spec
+      - name: Self-test the packaged app (model + faiss + torch)
+        shell: pwsh
+        run: |
+          $exe = "dist\SmartDesk AI\SmartDesk AI.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest", "$PWD\selftest.json" -PassThru -Wait
+          Get-Content selftest.json
+          if ($p.ExitCode -ne 0) { throw "Packaged self-test failed ($($p.ExitCode))" }
+      - name: UI smoke screenshot of the packaged app
+        shell: pwsh
+        run: |
+          $exe = "dist\SmartDesk AI\SmartDesk AI.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--demo", "--screenshot", "$PWD\screenshot.png" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "App did not exit" }
+          if (-not (Test-Path screenshot.png)) { throw "No screenshot produced" }
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path "dist\SmartDesk AI" -DestinationPath SmartDeskAI-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartDeskAI-windows-x64
+          path: SmartDeskAI-windows-x64.zip
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke
+          path: |
+            screenshot.png
+            selftest.json
+          if-no-files-found: ignore
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SmartDeskAI-windows-x64.zip
