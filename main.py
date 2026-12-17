@@ -59,7 +59,8 @@ def selftest(out: Path) -> int:
         index = faiss.IndexFlatIP(vecs.shape[1])
         index.add(vecs)
         scores, ids = index.search(vecs[:1], 3)
-        report.update(ok=bool(ids[0][1] == 1), dim=int(vecs.shape[1]),
+        # The two invoice texts must be each other's nearest neighbours (ties allowed).
+        report.update(ok=set(ids[0][:2].tolist()) == {0, 1}, dim=int(vecs.shape[1]),
                       nearest=ids[0].tolist(), scores=[round(float(x), 3) for x in scores[0]])
         if sys.platform == "win32":
             from integrations.windows_desktop import WindowsDesktopBridge
