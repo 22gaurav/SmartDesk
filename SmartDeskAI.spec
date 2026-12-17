@@ -2,12 +2,15 @@
 #   macOS:   ./build.sh       -> dist/SmartDesk AI.app   (Apple Silicon)
 #   Windows: .\build.ps1      -> dist\SmartDesk AI\SmartDesk AI.exe
 # PyInstaller cannot cross-compile: build each platform on that platform.
+import os
 import sys
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
+# macOS: arm64 (Apple Silicon) by default; SMARTDESK_ARCH=x86_64 on an Intel Mac.
+MAC_ARCH = os.environ.get("SMARTDESK_ARCH", "arm64")
 
 hidden = (collect_submodules("sentence_transformers") + collect_submodules("sklearn.cluster")
           + ["faiss", "fitz", "pymupdf", "docx", "pptx", "openpyxl", "pillow_heif"])
@@ -36,7 +39,7 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SmartDesk AI",
-          console=False, target_arch="arm64" if IS_MAC else None, codesign_identity=None,
+          console=False, target_arch=MAC_ARCH if IS_MAC else None, codesign_identity=None,
           version="version_info.txt" if IS_WIN else None)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SmartDesk AI")
 
@@ -51,6 +54,7 @@ if IS_MAC:
             "CFBundleShortVersionString": "1.0.0",
             "CFBundleVersion": "1.0.0",
             "LSMinimumSystemVersion": "12.0",
+            "LSArchitecturePriority": [MAC_ARCH],
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,
             "NSDesktopFolderUsageDescription":

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build "SmartDesk AI.app" on macOS (Apple Silicon).
+# Build "SmartDesk AI.app" on macOS (Apple Silicon or Intel).
 #   ./build.sh              venv + deps + tests + model download + .app
 #   SKIP_TESTS=1 ./build.sh
 #   PREFETCH_MODEL=0 ./build.sh   (model then downloads on first Smart Scan)
@@ -10,7 +10,8 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "build.sh packages a macOS app and must run on macOS." >&2
   exit 1
 fi
-[[ "$(uname -m)" == "arm64" ]] || echo "Note: not running on Apple Silicon; the spec targets arm64."
+# Build for this Mac's CPU: arm64 (Apple Silicon) or x86_64 (Intel).
+export SMARTDESK_ARCH="${SMARTDESK_ARCH:-$(uname -m)}"
 
 PY="${PYTHON:-python3.11}"
 command -v "$PY" >/dev/null || { echo "Python 3.11 not found. Install with: brew install python@3.11" >&2; exit 1; }

@@ -1,6 +1,6 @@
 # SmartDesk AI
 
-An intelligent desktop and folder organizer for macOS (Apple Silicon) and Windows 10/11 (x64).
+An intelligent desktop and folder organizer for macOS (Apple Silicon and Intel) and Windows 10/11 (x64). Free and open source (MIT).
 
 SmartDesk AI looks at your loose files: their names, a little of their content, and their metadata. It groups related files using local semantic embeddings and suggests meaningful folder names. It can also tidy your real desktop icons (Finder on macOS, File Explorer on Windows) into a clean layout. Every change is previewed first, nothing happens until you approve it, and everything can be undone.
 
@@ -9,6 +9,12 @@ SmartDesk AI looks at your loose files: their names, a little of their content, 
 * **Rearrange Desktop** (Mode C): moves icons only. No files are touched.
 
 Everything runs locally. An LLM is optional: you can use Ollama on your computer, or OpenAI with an explicit preview before anything is sent.
+
+## Download (free)
+
+Get the latest version from **[Releases](https://github.com/22gaurav/SmartDesk/releases/latest)**: `SmartDeskAI-macOS-AppleSilicon.zip`, `SmartDeskAI-macOS-Intel.zip` or `SmartDeskAI-windows-x64.zip`. The release page has the first-launch steps (macOS **Privacy & Security → Open Anyway**, Windows **More info → Run anyway**) and the permissions to allow. They're also in [RELEASE_NOTES.md](RELEASE_NOTES.md).
+
+Maintainers: pushing a tag such as `v1.0.1` builds and tests all three versions on GitHub Actions and publishes the release.
 
 ---
 
