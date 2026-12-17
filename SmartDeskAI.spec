@@ -12,7 +12,16 @@ IS_WIN = sys.platform == "win32"
 # macOS: arm64 (Apple Silicon) by default; SMARTDESK_ARCH=x86_64 on an Intel Mac.
 MAC_ARCH = os.environ.get("SMARTDESK_ARCH", "arm64")
 
-hidden = (collect_submodules("sentence_transformers") + collect_submodules("sklearn.cluster")
+def _safe(fn, *args, **kw):
+    """Intel Macs build without sentence-transformers/transformers (no PyTorch)."""
+    try:
+        return fn(*args, **kw)
+    except Exception as exc:
+        print(f"SmartDesk: skipping {args[0]}: {exc}")
+        return []
+
+
+hidden = (_safe(collect_submodules, "sentence_transformers") + collect_submodules("sklearn.cluster")
           + ["faiss", "fitz", "pymupdf", "docx", "pptx", "openpyxl", "pillow_heif"])
 if IS_MAC:
     hidden += ["keyring.backends.macOS", "AppKit", "Foundation"]
@@ -21,11 +30,11 @@ if IS_WIN:
                "integrations.windows_desktop",
                # faiss picks its AVX2/AVX512 build at runtime via importlib
                "faiss.swigfaiss_avx2", "faiss.swigfaiss_avx512", "faiss.swigfaiss_avx512_spr"]
-datas = collect_data_files("sentence_transformers") + collect_data_files("transformers",
-                                                                         include_py_files=False)
+datas = (_safe(collect_data_files, "sentence_transformers")
+         + _safe(collect_data_files, "transformers", include_py_files=False))
 # transformers imports kernels, which reads a bundled JSON file at import time; without it
 # the AI model silently fails to load in the packaged app.
-datas += collect_data_files("kernels")
+datas += _safe(collect_data_files, "kernels")
 
 a = Analysis(
     ["main.py"],

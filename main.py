@@ -39,11 +39,22 @@ def selftest(out: Path) -> int:
     try:
         import numpy as np
 
-        from core.embedder import SentenceTransformerEmbedder
+        import platform
+
+        from core.embedder import LexicalEmbedder, SentenceTransformerEmbedder
         import faiss
 
-        vecs = np.asarray(SentenceTransformerEmbedder().encode(["invoice for march", "march invoice",
-                                        "beach holiday photo"]), dtype="float32")
+        texts = ["invoice for march", "march invoice", "beach holiday photo"]
+        # Intel Macs ship without PyTorch (no current builds exist); they use the
+        # built-in TF-IDF embedder instead of MiniLM.
+        model_optional = sys.platform == "darwin" and platform.machine() == "x86_64"
+        if SentenceTransformerEmbedder.is_installed() or not model_optional:
+            report["embedder"] = "MiniLM"
+            vecs = SentenceTransformerEmbedder().encode(texts)
+        else:
+            report["embedder"] = "TF-IDF (no PyTorch on Intel Macs)"
+            vecs = LexicalEmbedder().encode(texts)
+        vecs = np.ascontiguousarray(vecs, dtype="float32")
         faiss.normalize_L2(vecs)
         index = faiss.IndexFlatIP(vecs.shape[1])
         index.add(vecs)
