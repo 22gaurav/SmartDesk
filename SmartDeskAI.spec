@@ -37,6 +37,22 @@ a = Analysis(
               "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization"],
     noarchive=False,
 )
+if IS_MAC and MAC_ARCH == "x86_64":
+    # faiss, scikit-learn and torch each bundle a libomp.dylib. PyInstaller keeps one
+    # of them, and on Intel Macs the one it picks can be too old for faiss
+    # ("Symbol not found: ___kmpc_dispatch_deinit"). Ship the newest copy for all
+    # three: libomp is backwards compatible.
+    def _omp_score(path):
+        with open(path, "rb") as fh:
+            data = fh.read()
+        return (b"__kmpc_dispatch_deinit" in data, len(data))
+
+    _omp = [src for dest, src, kind in a.binaries if dest.endswith("libomp.dylib")]
+    if _omp:
+        _best = max(_omp, key=_omp_score)
+        print(f"SmartDesk: using {_best} for every bundled libomp.dylib")
+        a.binaries = [(d, _best if d.endswith("libomp.dylib") else s, k) for d, s, k in a.binaries]
+
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SmartDesk AI",
           console=False, target_arch=MAC_ARCH if IS_MAC else None, codesign_identity=None,
