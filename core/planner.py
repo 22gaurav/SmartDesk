@@ -226,6 +226,8 @@ class Planner:
         if len(free) < p.min_group:
             return [], [], "none"
         sub = self.c.emb[free]
+        if not self.c.lexical:
+            sub = self._with_type_signal(free, sub)
         res = cluster_embeddings(sub, k=p.k, threshold=p.threshold, cohesion=p.cohesion,
                                  min_group=p.min_group, numpy_cutoff=p.numpy_cutoff)
         clusters = [list(c.members) for c in res.clusters]
@@ -255,6 +257,32 @@ class Planner:
             groups.append(g)
         self.naming_seconds = _time.perf_counter() - t0
         return groups, summaries, res.backend
+
+    TYPE_BUCKET = {"pdf": "doc", "document": "doc", "text": "doc", "spreadsheet": "sheet",
+                   "presentation": "slides", "image": "image", "screenshot": "screenshot",
+                   "code": "code", "archive": "archive", "audio": "audio", "video": "video",
+                   "executable": "app"}
+    TYPE_WEIGHT = 0.12
+
+    def _with_type_signal(self, free: list[int], sub: np.ndarray) -> np.ndarray:
+        """Blend a small file-type signal into the semantic vectors:
+        cos' = 0.88·cos + 0.12·[same kind of file]. Screenshots and camera photos of the
+        same topic then stay apart, while documents of one topic still group across
+        PDF, Word and text files. Only used with MiniLM (TF-IDF thresholds are lower)."""
+        buckets = []
+        for i in free:
+            it = self.c.items[i]
+            b = self.TYPE_BUCKET.get(it.category, "other")
+            if b == "image" and self.ctx.doc_score(i) >= 0.6:
+                b = "docimage"
+            buckets.append(b)
+        names = sorted(set(buckets))
+        onehot = np.zeros((len(free), len(names)), dtype=np.float32)
+        for r, b in enumerate(buckets):
+            onehot[r, names.index(b)] = 1.0
+        w = self.TYPE_WEIGHT
+        out = np.hstack([sub * np.sqrt(1 - w), onehot * np.sqrt(w)]).astype(np.float32)
+        return out / (np.linalg.norm(out, axis=1, keepdims=True) + 1e-9)
 
     def _near_duplicates(self, free: list[int], clusters: list[list[int]], confs: list[float]):
         """Keep near-identical images (perceptual hash) together."""
@@ -398,6 +426,10 @@ class Planner:
         score = np.zeros((len(subs), len(idx)), dtype=np.float32)
         for k, s in enumerate(subs):
             sims = semantic_scores(s.get("description") or s["name"], self.ctx)
+            if sims is not None and idx:
+                # Compare relative to these files: some descriptions are closer to every
+                # document (MiniLM bias); centring keeps the comparison fair.
+                sims = sims - float(np.mean(sims[idx]))
             words = set(re.findall(r"[a-z0-9]+", (s.get("description", "") + " " + s["name"]).lower()))
             if o.by == "personal_work":
                 words |= PERSONAL_WORDS if k == 0 else WORK_WORDS
