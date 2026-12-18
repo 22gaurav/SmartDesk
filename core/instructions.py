@@ -303,6 +303,10 @@ def validate_operations(data: Any, seq_start: int = 0, source: str = ""
 
 def _check(o: Operation) -> str:
     if o.op == "create_group":
+        if o.match.is_empty() and o.name:
+            # Small models sometimes name the folder but leave its selector empty:
+            # read the folder name itself as the description ("Receipts" -> receipts).
+            o.match = phrase_to_selector(o.name)
         if o.match.is_empty():
             return "no files described"
         if not o.name:

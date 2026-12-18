@@ -85,6 +85,15 @@ def test_llm_output_is_validated_against_schema():
     assert set(OPERATIONS_SCHEMA["properties"]["operations"]["items"]["required"]) >= {"op", "name"}
 
 
+def test_create_group_with_only_a_name_reads_the_name():
+    data = {"operations": [
+        {"op": "create_group", "name": n, "categories": [], "extensions": [], "keywords": [],
+         "description": ""} for n in ("Applications", "Receipts", "Document Images", "Stuff")]}
+    valid, problems = validate_operations(data)
+    assert [o.match.categories[0] for o in valid] == ["application", "receipt", "document_image"]
+    assert len(problems) == 0 or all("Stuff" in p or "4" in p for p in problems)
+
+
 def test_operation_round_trip():
     o = ops("Organize receipts by year")[0]
     assert Operation.from_dict(o.to_dict()) == o
