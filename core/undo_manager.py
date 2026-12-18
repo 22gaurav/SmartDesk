@@ -11,6 +11,7 @@ import ctypes.util
 import errno
 import json
 import os
+import stat
 import sys
 import time
 import uuid
@@ -74,10 +75,16 @@ def fingerprint(path: Path) -> dict | None:
         st = os.lstat(path)
     except OSError:
         return None
+    if stat.S_ISDIR(st.st_mode):
+        # A folder's size and mtime change whenever something inside it changes;
+        # its identity is the inode (file ID on Windows).
+        return {"size": 0, "mtime": 0.0, "inode": st.st_ino, "dir": True}
     return {"size": st.st_size, "mtime": st.st_mtime, "inode": st.st_ino}
 
 
 def same_fingerprint(a: dict | None, b: dict | None) -> bool:
+    if a and b and (a.get("dir") or b.get("dir")):
+        return bool(a.get("dir") and b.get("dir") and a["inode"] == b["inode"])
     return bool(a and b and a["size"] == b["size"] and a["inode"] == b["inode"]
                 and abs(a["mtime"] - b["mtime"]) < 1e-3)
 

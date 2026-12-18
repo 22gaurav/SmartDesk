@@ -1,3 +1,11 @@
+## What's new in 1.1
+
+- **Tell SmartDesk what you want.** Type instructions such as "create one folder for the applications I made, another for my receipts, and another for document images", then refine the plan: "merge Projects and Applications", "keep screenshots outside all folders", "organize receipts by year", "separate personal and office documents", "do not move Python files", "rename Programming to Development". Your instructions come first; everything else is grouped automatically. You still see the full preview and approve every change, and History can undo it.
+- **Optional local AI model** (llama.cpp, or Ollama if you have it) for free-form instructions and tricky files. Download it once in **Settings → Local AI model**. It runs on your computer, frees its memory when idle, and can only change the preview. Common instructions work without it.
+- **Better grouping**: receipts and scans are recognised from their content and appearance (photographed receipts, ID pages), near-duplicate images stay together, software project folders and installers can be grouped as applications, and large folders (5,000 files) are analysed in seconds instead of minutes.
+- **Windows desktop arrangement fixed**: Public Desktop shortcuts, Recycle Bin and other system icons are now part of the layout, so icons no longer land on top of each other or get pushed around by Explorer. Multiple monitors, DPI scaling and any taskbar position are handled.
+- **Low-memory mode** for computers with less than 6 GB of RAM (on automatically).
+
 Free desktop and folder organizer for **macOS** and **Windows**. It groups loose files into well-named folders using a local AI model, tidies your desktop icons, previews every change, and can undo everything. It runs on your computer, with no account and no subscription.
 
 ## Which file do I download?

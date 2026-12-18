@@ -7,6 +7,7 @@ SmartDesk AI looks at your loose files: their names, a little of their content, 
 * **Organize Desktop** (Mode A): groups loose desktop files into new folders, then lays out the remaining icons.
 * **Organize Folder** (Mode B): does the same inside any folder you pick. Subfolders are optional and off by default.
 * **Rearrange Desktop** (Mode C): moves icons only. No files are touched.
+* **Tell it what you want** (new in 1.1): type instructions such as *"create one folder for the applications I made, another for my receipts, and another for document images"*, then refine the plan with *"merge Projects and Applications"*, *"keep screenshots outside all folders"*, *"organize receipts by year"* or *"do not move Python files"*. A small local AI model (llama.cpp or Ollama) understands free-form wording; common phrasings work without any model.
 
 Everything runs locally. An LLM is optional: you can use Ollama on your computer, or OpenAI with an explicit preview before anything is sent.
 
@@ -73,13 +74,23 @@ How the macOS pieces map to Windows:
 | `~/Library/...` | `%APPDATA%\SmartDeskAI`, `%LOCALAPPDATA%\SmartDeskAI\Cache` and `\Logs` |
 | Privacy & Security prompts | none needed; if Defender's *Controlled folder access* is on, allow SmartDesk AI there |
 
-The Desktop folder is found with `SHGetKnownFolderPath`, so a OneDrive-redirected Desktop works. Icons from the Public Desktop are shown and can be arranged, but only files in your own Desktop folder are ever moved. Hidden/system files (`desktop.ini`, `Thumbs.db`) and Windows reserved names (`CON`, `COM1`, …) are skipped.
+The Desktop folder is found with `SHGetKnownFolderPath`, so a OneDrive-redirected Desktop works. Hidden/system files (`desktop.ini`, `Thumbs.db`) and Windows reserved names (`CON`, `COM1`, …) are skipped.
+
+**Icon arrangement on Windows (fixed in 1.1).** The desktop shows more than the files in your Desktop folder: Public Desktop shortcuts (`C:\Users\Public\Desktop`) and system icons such as Recycle Bin and This PC. Version 1.0 laid out only the files it scanned, so these other icons kept their cells, new positions were written on top of them, and with *Align icons to grid* on, Explorer pushed the colliding icons to other free cells. Icons were also moved one at a time, so an icon could be bumped by one that had not moved yet. Now SmartDesk AI:
+
+* lists every icon Explorer shows (user, OneDrive-redirected, Public Desktop and system icons) and arranges them all (system icons first, like Windows does); only files in your own Desktop folder are ever moved as files,
+* moves all icons in one `SelectAndPositionItems` call, then re-checks each icon and retries the few that did not land,
+* uses per-monitor DPI awareness (physical pixels, like Explorer), each monitor's work area (taskbar on any edge), Explorer's own grid spacing and icon size, and places icons on other monitors when the main one is full,
+* moves icons that are off-screen back into view, never overlaps two icons, asks before turning off *Auto arrange icons* (recorded in History) and keeps *Align icons to grid* on, since the layout already sits on Explorer's grid,
+* reads all positions back afterwards and reports any icon that is not where it should be.
 
 ## Tests
 
 ```bash
-python -m pytest -q tests                      # 82 tests: temp folders + mock Finder, never the real Desktop
-python benchmark.py                            # timings for 50 / 200 / 1000 generated files
+python -m pytest -q tests                      # 120+ tests: temp folders + mock Finder, never the real Desktop
+python benchmark.py                            # time, peak RAM and grouping quality: 50 / 500 / 2000 files
+python benchmark.py --low-memory --sizes 500   # low-memory mode
+SMARTDESK_LLM_MODEL=/path/model.gguf python -m pytest -s tests/test_local_llm.py -k real   # real local LLM
 SMARTDESK_MACOS_IT=1 python -m pytest -s tests/macos_integration_test.py          # real Finder, read-only
 SMARTDESK_MACOS_IT=1 SMARTDESK_MACOS_IT_WRITE=1 python -m pytest -s tests/macos_integration_test.py
 ```
@@ -91,16 +102,18 @@ The write variant creates **one** file named `SmartDesk-IT-xxxx.txt` on the Desk
 ## How it works
 
 ```
-scan (metadata only) → limited extraction → MiniLM embeddings (cached in SQLite)
-   → FAISS / NumPy top-K neighbours → similarity graph → anti-chaining split
-   → prune / merge / reject weak groups → keyword summary → folder names
+scan (metadata only) → your rules claim files (deterministic checks → embeddings → OCR only if needed)
+   → limited extraction + image features → MiniLM embeddings (cached in SQLite, batched)
+   → remaining loose files: FAISS / NumPy top-K neighbours → similarity graph → anti-chaining split
+   → prune / merge / reject weak groups → near-duplicate images kept together (perceptual hash)
+   → keyword summary → folder names → your plan edits (merge / rename / by year / split)
    → editable preview → confirmation → manifest → safe moves → icon layout → verify
 ```
 
 | Step | Details |
 |---|---|
 | Scanning | `os.scandir` + `lstat`. Symlinks are never followed. Hidden and system files are skipped. Projects, Git repos, venvs and bundles are never entered. iCloud-only files (dataless) are skipped instead of downloaded. |
-| Extraction | PDF: first 3 pages (PyMuPDF). DOCX: first paragraphs. PPTX: first 6 slides. XLSX/CSV: first rows. Text and code: first 2,000 characters, favouring comments, docstrings and identifiers. Images: EXIF via Pillow (HEIC via pillow-heif). Archives: member names. Audio/video: Spotlight metadata (`mdls`). Any failure falls back to the filename. No OCR, captioning or transcription. |
+| Extraction | PDF: first 3 pages (PyMuPDF). DOCX: first paragraphs. PPTX: first 6 slides. XLSX/CSV: first rows. Text and code: first 2,000 characters, favouring comments, docstrings and identifiers. Images: EXIF via Pillow (HEIC via pillow-heif), plus thumbnail features: a 64-bit perceptual hash (near-duplicates) and a "looks like a document" score (light paper, low colour, text edges) that recognises scans and photographed receipts without OCR. OCR (pytesseract or rapidocr, if installed) runs only when an instruction needs the text of a document image. Archives: member names. Audio/video: Spotlight metadata (`mdls`). Any failure falls back to the filename. Uncached files are read by a small thread pool (2–4 at a time). |
 | Embeddings | `all-MiniLM-L6-v2`, 384-d, normalised, batched, on the MPS GPU when available. Cached by path + mtime + size + model version, so unchanged files are never re-embedded. The model loads lazily and then stays in memory. |
 | Neighbours | `faiss.IndexFlatIP` above 300 files; a direct NumPy cosine matrix below that. FAISS only proposes candidate neighbours. |
 | Clustering | Mutual top-K edges ≥ threshold → connected components → average-linkage agglomerative split (this prevents A~B~C chaining) → centroid pruning → merge of groups with near-identical centroids → leftovers join a group only if they pass the same membership bar → groups below the cohesion or minimum-size limits are rejected. Files that fit nowhere stay where they are. |
@@ -151,9 +164,32 @@ It never writes `.DS_Store` files. If layout fails, file organization still comp
 
 You don't need Full Disk Access or administrator rights. If a permission is denied, the app explains where to enable it: **System Settings → Privacy & Security → Files and Folders / Automation**. When running from source, the permission belongs to Terminal or your Python executable.
 
-## Optional LLM naming
+## Instructions and the local AI model
 
-* **Ollama** (local): `brew install ollama && ollama pull llama3.2:3b`, then choose *Ollama (local)* in Settings.
+Type an instruction above the preview and press **Apply Instruction**. Each instruction becomes a rule in the list below the box (oldest first; remove any of them at any time). The preview updates in well under a second, because it reuses the scan and embeddings already in memory.
+
+How a plan is built (the LLM never classifies files one by one):
+
+1. **Scan** files and metadata (incremental: unchanged files reuse their cached text and embeddings).
+2. **Your rules** claim files: *create a folder for X*, *keep X where it is*. Checks are deterministic first (file type, extension, name and content keywords, image document score, project markers), then semantic (the request is embedded with the same MiniLM model and compared with the files, with an absolute floor and a margin over the rest of the folder so vague wording never sweeps up unrelated files). Later instructions win over earlier ones. Inside one instruction a file goes to its best match; near-ties are sent to the LLM in **one** batched question.
+3. **Everything else** is grouped automatically with the embedding clusters (unchanged from 1.0, now with near-duplicate image grouping). Automatic grouping only moves loose files; folders, apps and project folders are moved only when you ask (for example *"the applications I made"* = software project folders, installers and app bundles, moved intact).
+4. **Plan edits** are applied last: merge, rename, organize by year / month / type, separate personal and office documents.
+5. **Preview → Apply → Undo**, exactly as before. A rule folder whose name already exists (e.g. *"put invoices in Bills"*) uses that folder, and the preview says *Existing folder*.
+
+**Without a model**, a built-in parser understands the common phrasings (create/put/move, another for…, merge, rename, keep/leave/do not move, by year/month/type, separate A and B). **With a model**, anything else is understood too.
+
+| Engine | Setup | Notes |
+|---|---|---|
+| llama.cpp (default) | `pip install -r requirements-llm.txt` (release builds include it), then **Settings → Local AI model → Download Model** | Qwen2.5 1.5B Instruct Q4_K_M (~1.1 GB, ~1.5 GB RAM while loaded), or Qwen2.5 0.5B (~0.4 GB) in low-memory mode, or any `.gguf` file you choose. GPU offload (Metal on Apple Silicon, CUDA/Vulkan builds) is used automatically when available. |
+| Ollama | `ollama pull qwen2.5:1.5b`, choose **Ollama** in Settings | Uses your running Ollama; SmartDesk asks it to unload the model after the idle time. |
+
+The model loads on first use and is unloaded after **Unload when idle** (default 120 s). **Low-memory mode** (on by default below 6 GB RAM) uses the 0.5B model, smaller batches and fewer parallel reads, and releases the embedding model before loading the LLM so only one AI model is in memory at a time.
+
+Safety: the model sees your instruction, current folder names and, for ambiguous files, only names, types and keywords. Its output must match a JSON schema (enforced as a grammar by llama.cpp / Ollama) and is validated again (`core/instructions.validate_operations`: known operations and categories only, safe folder names, no paths). It never runs commands and never touches files; it can only change the preview.
+
+### Optional LLM folder naming
+
+* **Local LLM**: choose *Local LLM* as the naming provider; one batched call names all automatic groups.
 * **OpenAI** (cloud): save your key in Settings (it goes to the macOS Keychain or Windows Credential Manager), choose *OpenAI (cloud)* and enable cloud naming. After each analysis you see the exact JSON that will be sent (keywords, up to 4 filenames per cluster, counts) and choose **Send** or **Use Offline Names**. No file contents or images are ever sent.
 
 LLM output is parsed as JSON, and every name is validated. Invalid names fall back to offline naming.
@@ -173,10 +209,12 @@ LLM output is parsed as JSON, and every name is validated. Invalid names fall ba
 main.py                     entry point (--demo)
 benchmark.py                performance measurement on generated files
 ui/                         PySide6 views: main window (home, history), organize view, desktop preview, settings
-core/                       scanner, extractor, embedder, similarity, clustering, folder namer,
-                            organizer, layout engine, undo manager, analyzer (pipeline), settings, demo
+core/                       scanner, extractor, image features, embedder, similarity, clustering,
+                            instructions (parser + schema), rules (matching), planner (hybrid pipeline),
+                            folder namer, organizer, layout engine, undo manager, analyzer, resources,
+                            settings, demo
 integrations/               Finder/AppKit bridge (+ MockFinder), Windows Explorer bridge, platform picker,
-                            Ollama/OpenAI client + Keychain/Credential Manager
+                            local LLM (llama.cpp / Ollama), Ollama/OpenAI naming client + key storage
 storage/database.py         SQLite + macOS/Windows data directories
 tests/                      unit, GUI smoke (offscreen) and opt-in macOS integration tests
 build.sh, build.ps1, SmartDeskAI.spec  PyInstaller packaging (macOS / Windows)

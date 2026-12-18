@@ -30,6 +30,8 @@ class ProposedGroup:
     existing_match: Path | None = None   # suggested existing folder
     use_existing: bool = False           # only True after explicit user approval
     included: bool = True
+    origin: str = "auto"                 # "auto" (embedding clusters) or "rule" (user instruction)
+    note: str = ""                       # e.g. the instruction that created the group
 
 
 @dataclass
@@ -81,14 +83,45 @@ def unique_destination(folder: Path, name: str, taken: set[str]) -> Path:
 
 def build_plan(target: Path, groups: list[ProposedGroup],
                fingerprints: dict[str, dict]) -> Plan:
-    """Compute exact destinations. ``fingerprints`` come from the analysis scan."""
+    """Compute exact destinations. ``fingerprints`` come from the analysis scan.
+
+    A group name may hold one sub-level ("Receipts/2024"). For groups created by a
+    user instruction, a folder of that name that already exists is used as the
+    destination (the preview says so); automatic groups always get new folders.
+    """
     target = Path(target)
     existing_names = {n for n in os.listdir(target)} if target.is_dir() else set()
+    existing_lower = {n.lower(): n for n in existing_names}
     used_folder_names: set[str] = set(existing_names)
     moves: list[Move] = []
     new_dirs: list[Path] = []
     problems: list[str] = []
     taken_per_folder: dict[str, set[str]] = {}
+    top_for: dict[str, Path] = {}             # requested top-level name -> folder
+    moving = {str(Path(f)) for g in groups if g.included for f in g.files}
+
+    def top_folder(name: str, reuse_existing: bool) -> Path | None:
+        clean = validate_name(name)
+        if clean is None:
+            problems.append(f"Invalid folder name: {name!r}")
+            return None
+        key = clean.lower()
+        if key in top_for:
+            return top_for[key]
+        if reuse_existing and key in existing_lower:
+            folder = target / existing_lower[key]
+            if str(folder) in moving or not folder.is_dir() or folder.is_symlink():
+                reuse_existing = False
+            else:
+                top_for[key] = folder
+                return folder
+        clean = make_unique(clean, used_folder_names)
+        used_folder_names.add(clean)
+        folder = target / clean
+        new_dirs.append(folder)
+        top_for[key] = folder
+        return folder
+
     for g in groups:
         files = [f for f in g.files]
         if not g.included or not files:
@@ -99,17 +132,29 @@ def build_plan(target: Path, groups: list[ProposedGroup],
                 problems.append(f"Existing folder unavailable: {folder}")
                 continue
         else:
-            clean = validate_name(g.name)
-            if clean is None:
-                problems.append(f"Invalid folder name: {g.name!r}")
+            parts = g.name.split("/", 1)
+            folder = top_folder(parts[0], reuse_existing=g.origin == "rule")
+            if folder is None:
                 continue
-            clean = make_unique(clean, used_folder_names)
-            used_folder_names.add(clean)
-            folder = target / clean
-            new_dirs.append(folder)
+            if len(parts) == 2:
+                sub = validate_name(parts[1])
+                if sub is None:
+                    problems.append(f"Invalid folder name: {g.name!r}")
+                    continue
+                child = folder / sub
+                if folder in new_dirs or not os.path.lexists(child):
+                    if child not in new_dirs:
+                        new_dirs.append(child)
+                elif not child.is_dir() or child.is_symlink():
+                    problems.append(f"Not a folder: {child}")
+                    continue
+                folder = child
         taken = taken_per_folder.setdefault(str(folder).lower(), set())
         for src in files:
             src = Path(src)
+            if src == folder or is_within(folder, src):
+                problems.append(f"Cannot move a folder into itself: {src.name}")
+                continue
             dst = unique_destination(folder, src.name, taken)
             moves.append(Move(src, dst, g.name, fingerprints.get(str(src))))
     plan = Plan(target, moves, new_dirs, problems)
@@ -138,7 +183,8 @@ def validate_plan(plan: Plan) -> list[str]:
         current = fingerprint(m.src)
         if current is None:
             problems.append(f"File missing: {m.src.name}")
-        elif not m.src.is_file():
+        elif not (m.src.is_file() or (m.src.is_dir() and m.fingerprint
+                                       and m.fingerprint.get("dir"))):
             problems.append(f"Not a regular file: {m.src.name}")
         elif m.fingerprint is None or not same_fingerprint(current, m.fingerprint):
             problems.append(f"File changed since preview: {m.src.name}")

@@ -1,12 +1,14 @@
 """Settings: analysis thresholds, naming provider, privacy, appearance, demo mode."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-                               QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+                               QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QProgressBar, QPushButton, QScrollArea, QSpinBox, QVBoxLayout,
+                               QWidget)
 
-from core.settings import AGGRESSIVENESS, LAYOUT_STYLES, NAMING_PROVIDERS
+from core.settings import AGGRESSIVENESS, LAYOUT_STYLES, LLM_BACKENDS, NAMING_PROVIDERS
 from integrations import llm_client
+from integrations import local_llm
 
 
 class SettingsView(QWidget):
@@ -97,6 +99,56 @@ class SettingsView(QWidget):
         priv.setObjectName("Subtitle")
         n.addRow(priv)
 
+        l = self._group("Local AI model (natural-language instructions)")
+        self.llm_backend = QComboBox()
+        self.llm_backend.addItems(LLM_BACKENDS)
+        self.llm_model = QComboBox()
+        self.llm_model.addItem("Automatic (by available memory)", "")
+        for key, spec in local_llm.MODELS.items():
+            self.llm_model.addItem(spec.label, key)
+        self.llm_path = QLineEdit()
+        self.llm_path.setPlaceholderText("Optional: your own .gguf model file")
+        path_row = QHBoxLayout()
+        path_row.addWidget(self.llm_path, 1)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.browse_model)
+        path_row.addWidget(browse)
+        dl_row = QHBoxLayout()
+        self.download_btn = QPushButton("Download Model")
+        self.download_btn.clicked.connect(self.download_model)
+        self.test_llm_btn = QPushButton("Test Local Model")
+        self.test_llm_btn.clicked.connect(self.test_local_llm)
+        dl_row.addWidget(self.download_btn)
+        dl_row.addWidget(self.test_llm_btn)
+        dl_row.addStretch(1)
+        self.dl_progress = QProgressBar()
+        self.dl_progress.setVisible(False)
+        self.llm_status = QLabel("")
+        self.llm_status.setWordWrap(True)
+        self.llm_status.setObjectName("Subtitle")
+        self.idle = QSpinBox()
+        self.idle.setRange(0, 3600)
+        self.idle.setSuffix(" s")
+        self.idle.setToolTip("Free the model's memory after this long without use (0 = keep).")
+        self.low_mem = QCheckBox("Low-memory mode (smaller model, one AI model in memory at a time)")
+        self.ocr = QCheckBox("Read text in document images (OCR) when an instruction needs it")
+        l.addRow("Engine", self.llm_backend)
+        l.addRow("Model", self.llm_model)
+        l.addRow("Model file", path_row)
+        l.addRow(dl_row)
+        l.addRow(self.dl_progress)
+        l.addRow("Unload when idle", self.idle)
+        l.addRow(self.low_mem)
+        l.addRow(self.ocr)
+        l.addRow(self.llm_status)
+        lnote = QLabel("The model runs on this computer (llama.cpp, or Ollama if you use it). "
+                       "It only reads your instructions plus a few file names and keywords, "
+                       "never whole files, and it can only propose a plan: nothing changes until "
+                       "you approve it. Without a model, common instructions still work.")
+        lnote.setWordWrap(True)
+        lnote.setObjectName("Subtitle")
+        l.addRow(lnote)
+
         a = self._group("Desktop & appearance")
         self.layout_style = QComboBox()
         self.layout_style.addItems(LAYOUT_STYLES)
@@ -141,6 +193,14 @@ class SettingsView(QWidget):
         self.layout_style.setCurrentText(s.layout_style)
         self.theme.setCurrentText(s.theme)
         self.demo.setChecked(self.ctx.demo)
+        self.llm_backend.setCurrentText(s.llm_backend)
+        idx = self.llm_model.findData(s.llm_model or "")
+        self.llm_model.setCurrentIndex(max(0, idx))
+        self.llm_path.setText(s.llm_model_path)
+        self.idle.setValue(int(s.llm_idle_unload_s))
+        self.low_mem.setChecked(bool(s.low_memory_mode))
+        self.ocr.setChecked(bool(s.ocr_enabled))
+        self.refresh_llm_status()
 
     def save(self) -> None:
         s = self.ctx.settings
@@ -161,10 +221,11 @@ class SettingsView(QWidget):
         s.sample_existing_folders = self.sample.isChecked()
         s.naming_provider = self.provider.currentText()
         s.ollama_url = self.ollama_url.text().strip() or "http://localhost:11434"
-        s.ollama_model = self.ollama_model.text().strip() or "llama3.2:3b"
+        s.ollama_model = self.ollama_model.text().strip() or "qwen2.5:1.5b"
         s.openai_model = self.openai_model.text().strip() or "gpt-4.1-mini"
         s.cloud_naming_enabled = self.cloud.isChecked()
         s.layout_style = self.layout_style.currentText()
+        self._store_llm()
         theme_changed = s.theme != self.theme.currentText()
         s.theme = self.theme.currentText()
         demo_changed = s.demo_mode != self.demo.isChecked()
@@ -175,6 +236,120 @@ class SettingsView(QWidget):
         if demo_changed:
             self.on_demo(s.demo_mode)
         QMessageBox.information(self, "Settings", "Settings saved.")
+
+    # ------------------------------------------------------------------ local LLM
+    def _store_llm(self) -> None:
+        s = self.ctx.settings
+        s.llm_backend = self.llm_backend.currentText()
+        s.llm_model = self.llm_model.currentData() or ""
+        s.llm_model_path = self.llm_path.text().strip()
+        s.llm_idle_unload_s = self.idle.value()
+        s.low_memory_mode = self.low_mem.isChecked()
+        s.ocr_enabled = self.ocr.isChecked()
+
+    def _model_key(self) -> str:
+        key = self.llm_model.currentData() or ""
+        if not key:
+            key = local_llm.LOW_MEMORY_MODEL if self.low_mem.isChecked() else local_llm.DEFAULT_MODEL
+        return key
+
+    def refresh_llm_status(self) -> None:
+        self._store_llm()
+        llm = local_llm.make_local_llm(self.ctx.settings)
+        if llm is None:
+            self.llm_status.setText("Off: instructions use the built-in rule parser only.")
+            return
+        ok, why = llm.available()
+        if ok:
+            state = "loaded" if llm.loaded else "ready (loads on first use)"
+            self.llm_status.setText(f"{llm.name}: {state}.")
+        else:
+            self.llm_status.setText(f"{llm.name}: {why}. Common instructions still work "
+                                    "without it.")
+        self.download_btn.setVisible(self.llm_backend.currentText() == "llama.cpp"
+                                     and not self.llm_path.text().strip())
+
+    def browse_model(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a GGUF model", "",
+                                              "GGUF models (*.gguf)")
+        if path:
+            self.llm_path.setText(path)
+            self.refresh_llm_status()
+
+    def download_model(self) -> None:
+        from ui.workers import Worker
+
+        key = self._model_key()
+        spec = local_llm.MODELS[key]
+        ok = QMessageBox.question(
+            self, "Download model?",
+            f"Download {spec.label} (about {spec.size_mb} MB) from Hugging Face into "
+            f"{local_llm.models_dir()}?\n\nThis is the only time SmartDesk AI downloads "
+            "the model; after that it runs offline.")
+        if ok != QMessageBox.Yes:
+            return
+        self.dl_progress.setVisible(True)
+        self.dl_progress.setValue(0)
+        self.download_btn.setEnabled(False)
+        self._worker = Worker(lambda progress, cancelled: local_llm.download_model(
+            key, progress, cancelled), self)
+        self._worker.progress.connect(lambda _s, f: self.dl_progress.setValue(int(f * 100)))
+
+        def done(path):
+            self.dl_progress.setVisible(False)
+            self.download_btn.setEnabled(True)
+            self.refresh_llm_status()
+            QMessageBox.information(self, "Model", f"Model saved to {path}.")
+
+        def failed(message, _exc):
+            self.dl_progress.setVisible(False)
+            self.download_btn.setEnabled(True)
+            QMessageBox.warning(self, "Model", f"Download failed: {message}")
+
+        self._worker.succeeded.connect(done)
+        self._worker.failed.connect(failed)
+        self._worker.start()
+
+    def test_local_llm(self) -> None:
+        from ui.workers import Worker
+
+        self._store_llm()
+        llm = local_llm.make_local_llm(self.ctx.settings)
+        if llm is None:
+            QMessageBox.information(self, "Local model", "The local model is turned off.")
+            return
+        ok, why = llm.available()
+        if not ok:
+            QMessageBox.warning(self, "Local model", why)
+            return
+        self.test_llm_btn.setEnabled(False)
+        self.llm_status.setText("Loading the model and asking a test question…")
+
+        def job(progress, cancelled):
+            import time
+
+            t = time.perf_counter()
+            ops, problems = llm.parse_instruction(
+                "Put my receipts in a folder called Bills and keep screenshots outside", [])
+            return ops, problems, time.perf_counter() - t
+
+        def done(payload):
+            ops, problems, secs = payload
+            self.test_llm_btn.setEnabled(True)
+            self.refresh_llm_status()
+            lines = [o.describe() for o in ops] + [f"(ignored: {p})" for p in problems]
+            QMessageBox.information(self, "Local model",
+                                    f"{llm.name} answered in {secs:.1f} s:\n\n" + "\n".join(lines))
+
+        def failed(message, _exc):
+            self.test_llm_btn.setEnabled(True)
+            self.refresh_llm_status()
+            QMessageBox.warning(self, "Local model", message)
+
+        self._worker = Worker(job, self)
+        self._worker.succeeded.connect(done)
+        self._worker.failed.connect(failed)
+        self._worker.start()
 
     def save_key(self) -> None:
         key = self.api_key.text().strip()

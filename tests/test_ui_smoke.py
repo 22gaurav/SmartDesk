@@ -106,3 +106,52 @@ def test_rearrange_only_mode_moves_no_files(app, data_dir, monkeypatch):
     m = ctx.undo.history()[0]
     assert m["kind"] == "layout" and m["status"] == "completed"
     win.close()
+
+
+def test_instruction_flow_apply_and_undo(app, data_dir, monkeypatch):
+    """Type instructions, check the preview follows them, apply, then undo everything."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from ui.context import AppContext
+    from ui.main_window import MainWindow
+
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    ctx = AppContext.create(demo=True)
+    ctx.settings.llm_backend = "Off"            # the built-in parser handles these phrasings
+    win = MainWindow(ctx)
+    win.show()
+    view = win.desktop_view
+    win.navigate(1)
+    before = sorted(p.name for p in ctx.desktop.iterdir())
+    view.analyze()
+    wait_worker(app, view)
+    for text in ["Create one folder containing all the applications I made, another for all "
+                 "my receipts, and another for all document images",
+                 "Keep screenshots outside all folders", "Organize receipts by year",
+                 "Do not move Python files", "Rename Applications to My Apps"]:
+        view.instruction.setText(text)
+        view.apply_instruction()
+        wait_worker(app, view)
+    assert view.rules_list.count() >= 6
+    groups = {g.name: {p.name for p in g.files} for g in view.result.groups}
+    assert "weather_app" in groups["My Apps"] and "expense_tracker" in groups["My Apps"]
+    assert "WeatherApp-Setup-1.2.exe" in groups["My Apps"]
+    receipts = {n for name, files in groups.items() if name.startswith("Receipts/") for n in files}
+    assert {"invoice_march.pdf", "receipt_cafe_2024-03-02.jpg"} <= receipts
+    assert "scan_passport_page.png" in groups["Document Images"]
+    placed = {n for files in groups.values() for n in files}
+    assert not any(n.startswith("Screenshot") or n.endswith(".py") for n in placed)
+    assert sorted(p.name for p in ctx.desktop.iterdir()) == before      # preview only
+    monkeypatch.setattr(view, "_confirm", lambda *a: True)
+    view.apply()
+    wait_worker(app, view)
+    root = ctx.desktop
+    assert (root / "My Apps" / "weather_app" / "package.json").exists()   # folder moved intact
+    assert any((root / "Receipts").glob("*/invoice_march.pdf"))
+    assert (root / "attention.py").exists()
+    op = ctx.undo.last_undoable()
+    report = ctx.undo.undo(op["id"])
+    assert not report["skipped"]
+    assert sorted(p.name for p in root.iterdir()) == before

@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-APP_KINDS = {"application", "alias", "shortcut"}
+APP_KINDS = {"application", "alias", "shortcut", "system"}
 
 
 @dataclass
@@ -36,6 +36,25 @@ class ScreenInfo:
     margin: float = 12
     dock_label: str = "Dock"
     menu_bar_label: str = "Menu bar"
+    # Work areas (x, y, w, h) of other monitors, in the same coordinates.
+    extra_areas: list = field(default_factory=list)
+
+    def areas(self) -> list[tuple[float, float, float, float]]:
+        return [(self.visible_x, self.visible_y, self.visible_w, self.visible_h)] + [
+            tuple(a) for a in self.extra_areas]
+
+    def on_screen(self, pos: tuple[float, float] | None, slack: float = 4) -> bool:
+        """True when an icon centred at ``pos`` is fully inside some visible area."""
+        if pos is None:
+            return False
+        cw, ch = self.cell_size()
+        x, y = pos
+        for ax, ay, aw, ah in self.areas():
+            if (ax - slack <= x - cw / 2 and x + cw / 2 <= ax + aw + slack
+                    and ay - slack <= y - self.icon_size / 2 - 6
+                    and y - self.icon_size / 2 - 6 + ch <= ay + ah + slack):
+                return True
+        return False
 
     def cell_size(self) -> tuple[float, float]:
         """Width/height of one icon cell including its two-line label."""
@@ -49,11 +68,13 @@ class ScreenInfo:
 @dataclass
 class LayoutItem:
     name: str
-    kind: str                    # application/alias/shortcut/folder/file/...
+    kind: str                    # application/alias/shortcut/system/folder/file/...
     group: str = ""              # semantic group or category label
     position: tuple[float, float] | None = None
     pinned: bool = False
     selected: bool = True        # unselected items keep their position
+    label: str = ""              # display name when it differs from the key (Windows)
+    source: str = ""             # "", "public" (Public Desktop) or "system" (Recycle Bin…)
 
 
 @dataclass
@@ -110,7 +131,9 @@ def make_grid(screen: ScreenInfo, margin: float | None = None) -> Grid:
 
 
 def _section_order(items: list[LayoutItem]) -> list[LayoutItem]:
-    return sorted(items, key=lambda i: (i.group.lower(), i.name.lower()))
+    # System icons (Recycle Bin, This PC) first, like Windows itself.
+    return sorted(items, key=lambda i: (i.kind != "system", i.group.lower(),
+                                        (i.label or i.name).lower()))
 
 
 def _column_major(cols: list[int], rows: int) -> list[tuple[int, int]]:
@@ -139,11 +162,16 @@ def compute_layout(items: list[LayoutItem], screen: ScreenInfo, style: str = "Cl
     grid = make_grid(screen)
     reserved: set[tuple[int, int]] = set()
     positions: dict[str, tuple[float, float]] = {}
+    warnings: list[str] = []
+    offscreen = [it for it in items if it.position is not None and not screen.on_screen(it.position)]
     for it in items:
-        if (it.pinned or not it.selected) and it.position:
+        # A kept icon that is off-screen is moved anyway: it would be invisible.
+        if (it.pinned or not it.selected) and it.position and it not in offscreen:
             reserved |= grid.cells_touched(it.position)
             positions[it.name] = it.position
-    movable = [i for i in items if i.selected and not i.pinned]
+    movable = [i for i in items if (i.selected and not i.pinned) or i in offscreen]
+    if any(not i.selected or i.pinned for i in offscreen):
+        warnings.append("Some kept icons were outside the visible screen and are moved back.")
     alloc = _Allocator(grid, reserved)
     overflow: list[str] = []
     regions: list = []
@@ -156,16 +184,57 @@ def compute_layout(items: list[LayoutItem], screen: ScreenInfo, style: str = "Cl
         _balanced(movable, grid, alloc, positions, overflow, regions)
     else:
         _clean(movable, grid, alloc, positions, overflow)
+    if overflow and screen.extra_areas:
+        overflow = _place_on_other_monitors(items, overflow, screen, positions)
     # Items without a cell keep their current position (if known).
     for name in overflow:
         src = next((i for i in items if i.name == name), None)
         if src and src.position:
             positions[name] = src.position
-    warnings = []
     if overflow:
         warnings.append(f"Not enough screen space for {len(overflow)} icon(s); "
                         "they keep their current positions.")
     return LayoutResult(positions, overflow, regions, grid, warnings)
+
+
+def _place_on_other_monitors(items: list[LayoutItem], overflow: list[str], screen: ScreenInfo,
+                             positions: dict[str, tuple[float, float]]) -> list[str]:
+    """Put icons that did not fit on the main screen onto the other monitors."""
+    cw, ch = screen.cell_size()
+    by_name = {i.name: i for i in items}
+    left = [by_name[n] for n in overflow if n in by_name]
+    for ax, ay, aw, ah in screen.extra_areas:
+        if not left:
+            break
+        m = screen.margin
+        g = Grid(ax + m, ay + m, cw, ch, max(1, int((aw - 2 * m) // cw)),
+                 max(1, int((ah - 2 * m) // ch)), screen.icon_size)
+        reserved = set()
+        for it in items:
+            if it.name in positions and it.name not in overflow:
+                reserved |= g.cells_touched(positions[it.name])
+        alloc = _Allocator(g, reserved)
+        still: list[str] = []
+        alloc.take(_column_major(list(range(g.cols)), g.rows), left, positions, still)
+        left = [by_name[n] for n in still]
+    return [i.name for i in left]
+
+
+def desktop_extras(scanned: set[str], icons: list[dict]) -> list[LayoutItem]:
+    """Layout items for icons the folder scan cannot see: Public Desktop shortcuts and
+    system icons on Windows. They are arranged like everything else (never moved as
+    files), so new positions never land on top of them."""
+    out = []
+    for ic in icons or []:
+        key = ic.get("key")
+        if not key or key in scanned:
+            continue
+        kind = ic.get("kind") or "file"
+        group = "Applications" if kind in APP_KINDS else ("Folders" if kind == "folder" else "Other")
+        pos = ic.get("position")
+        out.append(LayoutItem(key, kind, group, tuple(pos) if pos else None, False, True,
+                              label=ic.get("label") or key, source=ic.get("source") or ""))
+    return out
 
 
 # ----------------------------------------------------------------------------- styles
