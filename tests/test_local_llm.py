@@ -61,7 +61,7 @@ def test_idle_unload_releases_the_model():
 
 def test_before_load_hook_runs_once_per_load():
     calls = []
-    be = FakeBackend({"names": []})
+    be = FakeBackend({"names": {"1": "A"}})
     llm = LocalLLM(be, idle_seconds=0, before_load=lambda: calls.append(1))
     llm.name_clusters([{"cluster_id": 1, "keywords": ["a"], "representative_files": [],
                         "file_count": 2}])
@@ -71,8 +71,7 @@ def test_before_load_hook_runs_once_per_load():
 
 
 def test_decide_only_accepts_known_ids_and_options():
-    reply = {"decisions": [{"id": "1", "folder": "Receipts"}, {"id": "2", "folder": "Hacked"},
-                           {"id": "99", "folder": "Receipts"}]}
+    reply = {"decisions": {"1": "Receipts", "2": "Hacked", "99": "Receipts"}}
     llm = LocalLLM(FakeBackend(reply), idle_seconds=0)
     out = llm.decide("q", [{"id": "1", "name": "a.jpg"}, {"id": "2", "name": "b.jpg"}],
                      ["Receipts", "Document Images"])
@@ -141,5 +140,10 @@ def test_real_llama_cpp_model_understands_instructions():
                                 "representative_files": ["invoice_march.pdf"], "file_count": 3}])
     print("names:", names)
     assert names.get("1")
+    decided = llm.decide("Which folder?", [{"id": "0", "name": "invoice_march.pdf"},
+                                           {"id": "1", "name": "IMG_2041.jpg"}],
+                         ["Receipts", "Photos"])
+    print("decisions:", decided)
+    assert decided.get("0") == "Receipts"
     llm.unload()
     assert not llm.loaded

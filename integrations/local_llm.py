@@ -388,36 +388,35 @@ class LocalLLM:
         options = list(dict.fromkeys(options))
         if "unsure" not in options:
             options.append("unsure")
+        # One required key per file: the grammar cannot repeat or skip files.
+        ids = [i["id"] for i in items]
         schema = {"type": "object", "properties": {"decisions": {
-            "type": "array", "items": {"type": "object", "properties": {
-                "id": {"type": "string", "enum": [i["id"] for i in items]},
-                "folder": {"type": "string", "enum": options}},
-                "required": ["id", "folder"]}}}, "required": ["decisions"]}
+            "type": "object",
+            "properties": {i: {"type": "string", "enum": options} for i in ids},
+            "required": ids, "additionalProperties": False}}, "required": ["decisions"]}
         user = json.dumps({"question": question, "folders": options, "files": items},
                           ensure_ascii=False)
-        data = self.chat_json(DECIDE_SYSTEM, user, schema, 40 + 25 * len(items))
+        data = self.chat_json(DECIDE_SYSTEM, user, schema, 40 + 20 * len(items))
         out: dict[str, str] = {}
-        ids = {i["id"] for i in items}
-        for d in data.get("decisions", []) if isinstance(data.get("decisions"), list) else []:
-            if isinstance(d, dict) and d.get("id") in ids and d.get("folder") in options:
-                out[d["id"]] = d["folder"]
+        decisions = data.get("decisions")
+        if isinstance(decisions, dict):
+            for k, v in decisions.items():
+                if k in ids and v in options and v != "unsure":
+                    out[k] = v
         return out
 
     def name_clusters(self, summaries: list[dict]) -> dict[str, str]:
         ids = [str(s["cluster_id"]) for s in summaries]
+        name = {"type": "string", "minLength": 2, "maxLength": 40}
         schema = {"type": "object", "properties": {"names": {
-            "type": "array", "items": {"type": "object", "properties": {
-                "cluster_id": {"type": "string", "enum": ids},
-                "name": {"type": "string"}}, "required": ["cluster_id", "name"]}}},
-            "required": ["names"]}
+            "type": "object", "properties": {i: name for i in ids},
+            "required": ids, "additionalProperties": False}}, "required": ["names"]}
         user = json.dumps({"clusters": summaries}, ensure_ascii=False)
-        data = self.chat_json(NAMING_SYSTEM, user, schema, 30 + 20 * len(summaries))
-        out = {}
-        for d in data.get("names", []) if isinstance(data.get("names"), list) else []:
-            if isinstance(d, dict) and str(d.get("cluster_id")) in ids and isinstance(
-                    d.get("name"), str):
-                out[str(d["cluster_id"])] = d["name"]
-        return out
+        data = self.chat_json(NAMING_SYSTEM, user, schema, 30 + 16 * len(summaries))
+        names = data.get("names")
+        if not isinstance(names, dict):
+            return {}
+        return {k: v for k, v in names.items() if k in ids and isinstance(v, str)}
 
 
 _SHARED: dict[tuple, LocalLLM] = {}

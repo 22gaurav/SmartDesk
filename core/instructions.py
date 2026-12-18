@@ -283,6 +283,8 @@ def validate_operations(data: Any, seq_start: int = 0, source: str = ""
                        description=_clean_str(raw.get("description"), 160))
         name = _folder_name(raw.get("name"))
         groups = _clean_list(raw.get("groups"), 8, _NAME_MAX)
+        if op == "rename_group" and not name and len(groups) == 2:
+            groups, name = groups[:1], _folder_name(groups[1])     # ["Old", "New"]
         by = raw.get("by") or ""
         subs = []
         for s in (raw.get("subgroups") or [])[:6] if isinstance(raw.get("subgroups"), list) else []:

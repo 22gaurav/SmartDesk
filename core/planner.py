@@ -43,6 +43,7 @@ NEAR_DUPLICATE_BITS = 6
 PERSONAL_WORDS = {"personal", "family", "home", "health", "medical", "doctor", "bank",
                   "insurance", "passport", "aadhaar", "visa", "travel", "trip", "vacation",
                   "holiday", "wedding", "birthday", "recipe", "hobby", "rent", "lease",
+                  "hotel", "flight", "itinerary", "boarding", "ticket", "grocery", "personal",
                   "school", "marksheet", "certificate", "id", "license", "kids", "mom", "dad"}
 WORK_WORDS = {"work", "office", "company", "client", "meeting", "minutes", "project",
               "report", "quarterly", "q1", "q2", "q3", "q4", "proposal", "contract", "team",
@@ -403,7 +404,7 @@ class Planner:
             for j, i in enumerate(idx):
                 toks = self.ctx.name_tokens(i)
                 content = set(re.findall(r"[a-z0-9]+", self.ctx.content(i)))
-                kw = 0.25 * len(toks & words) + 0.05 * len(content & words)
+                kw = 0.25 * len(toks & words) + 0.08 * len(content & words)
                 score[k, j] = (float(sims[i]) if sims is not None else 0.0) + min(0.5, kw)
         out: dict[int, str] = {}
         unsure: list[int] = []
