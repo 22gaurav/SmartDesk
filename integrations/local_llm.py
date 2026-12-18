@@ -288,6 +288,15 @@ FEW_SHOT = [
           "subgroups": []},
          {"op": "exclude", "name": "", "groups": [], "categories": [], "extensions": ["jpg", "jpeg"],
           "keywords": [], "description": "jpg files", "by": "", "subgroups": []}]}),
+    ("Rename Lecture Notes to Study, sort my invoices by year and leave PDFs alone",
+     {"operations": [
+         {"op": "rename_group", "name": "Study", "groups": ["Lecture Notes"], "categories": [],
+          "extensions": [], "keywords": [], "description": "", "by": "", "subgroups": []},
+         {"op": "split_group", "name": "", "groups": ["Invoices"], "categories": ["receipt"],
+          "extensions": [], "keywords": ["invoice"], "description": "invoices", "by": "year",
+          "subgroups": []},
+         {"op": "exclude", "name": "", "groups": [], "categories": ["pdf"], "extensions": ["pdf"],
+          "keywords": [], "description": "PDFs", "by": "", "subgroups": []}]}),
     ("Combine Lecture Notes with Coursework, and sort the photos by year",
      {"operations": [
          {"op": "merge_groups", "name": "", "groups": ["Lecture Notes", "Coursework"],
@@ -382,7 +391,19 @@ class LocalLLM:
         system = INSTRUCTION_SYSTEM.format(categories=cats,
                                            groups=", ".join(group_names[:30]) or "(none yet)")
         data = self.chat_json(system, text[:1000], OPERATIONS_SCHEMA, 900, FEW_SHOT)
-        return validate_operations(data, seq_start, source=text.strip()[:200])
+        ops, problems = validate_operations(data, seq_start, source=text.strip()[:200])
+        known = {g.lower() for g in group_names}
+        for o in ops:
+            # Small models sometimes swap a rename: the "new" name is the existing folder.
+            if (o.op == "rename_group" and o.name.lower() in known
+                    and o.groups[0].lower() not in known):
+                o.groups, o.name = [o.name], o.groups[0]
+        # A folder for the very files the same instruction says to leave alone: drop it.
+        excluded = [o.match for o in ops if o.op == "exclude"]
+        ops = [o for o in ops if not (o.op == "create_group" and any(
+            o.match.categories == m.categories and o.match.extensions == m.extensions
+            and o.match.keywords == m.keywords for m in excluded))]
+        return ops, problems
 
     def decide(self, question: str, items: list[dict], options: list[str]) -> dict[str, str]:
         options = list(dict.fromkeys(options))

@@ -431,7 +431,10 @@ def split_clauses(text: str) -> list[str]:
             continue
         # "..., another for X, and another for Y" / "... and one more for X"
         sub = re.split(r",?\s*(?:and\s+)?(?:then\s+)?(?=\b(?:another|one more|a third|a second|"
-                       r"also (?:create|make|put|move|keep)|then (?:create|make|put|move))\b)",
+                       r"also (?:create|make|put|move|keep)|then (?:create|make|put|move))\b)"
+                       r"|,?\s+(?:and|but)\s+(?:then\s+|also\s+|please\s+)?(?=(?:do\s*n[o']?t|don'?t|"
+                       r"never|keep|leave|exclude|ignore|rename|merge|combine|organi[sz]e|sort|"
+                       r"put|move|create|make|group|separate)\b)",
                        p, flags=re.I)
         out += [s.strip(" ,.") for s in sub if s.strip(" ,.")]
     return out

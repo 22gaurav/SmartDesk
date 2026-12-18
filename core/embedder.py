@@ -98,7 +98,9 @@ class LexicalEmbedder:
 class SentenceTransformerEmbedder:
     """Lazy wrapper around sentence-transformers' all-MiniLM-L6-v2."""
 
-    model_version = "all-MiniLM-L6-v2@1"
+    # @2: inputs truncated at 128 tokens (the length MiniLM was trained with; ~2x faster).
+    model_version = "all-MiniLM-L6-v2@2"
+    MAX_TOKENS = 128
     cacheable = True
     _shared_model = None
     _lock = threading.Lock()
@@ -135,6 +137,7 @@ class SentenceTransformerEmbedder:
             folder.mkdir(parents=True, exist_ok=True)
             cls._shared_model = SentenceTransformer(MODEL_NAME, device=device,
                                                     cache_folder=str(folder))
+            cls._shared_model.max_seq_length = cls.MAX_TOKENS
             cls.last_load_seconds = time.perf_counter() - start
             cls.last_load_was_cold = True
             log.info("Loaded %s on %s in %.2fs", MODEL_NAME, device, cls.last_load_seconds)

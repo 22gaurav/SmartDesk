@@ -58,6 +58,24 @@ TOPICS = {
                 "simmer kitchen"),
 }
 EXTS = [".txt", ".md", ".csv"]
+# Unrelated one-off files: each is the only file about its subject.
+SINGLETONS = [
+    "guitar chords capo strumming song lyrics", "car insurance renewal premium vehicle policy",
+    "garden plan tomatoes compost soil seeds", "wedding invitation guest list venue rsvp",
+    "dog vaccination vet appointment puppy", "apartment lease landlord deposit rent",
+    "marathon training plan running pace km", "knitting pattern yarn needles stitch",
+    "chess opening sicilian defence gambit", "astronomy telescope moon saturn rings",
+    "piano practice scales sonata metronome", "bicycle repair chain gears brakes",
+    "aquarium fish tank filter water ph", "birthday party cake balloons games",
+    "camping gear tent sleeping bag stove", "home renovation kitchen tiles plumber",
+    "tax deadline form filing extension irs", "volunteering food bank shift schedule",
+    "photography lens aperture shutter iso", "coffee brewing grinder espresso beans",
+    "board game rules dice tokens players", "language learning spanish verbs vocabulary",
+    "yoga poses breathing stretch mat", "wine tasting notes vineyard red grape",
+    "car maintenance oil change tyres service", "baby names list favourites meaning",
+    "podcast episode outline guest intro", "electric scooter charging battery range",
+    "pottery class clay wheel glaze kiln", "fantasy football draft players league",
+]
 NOISE_WORDS = ("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima "
                "mike november oscar papa quebec romeo sierra tango uniform victor whiskey "
                "xray yankee zulu").split()
@@ -67,13 +85,13 @@ def generate(root: Path, n: int, noise_share: float = 0.15) -> dict[str, str | N
     """Write ``n`` files; return {filename: topic or None for noise}."""
     rnd = random.Random(n)
     labels: dict[str, str | None] = {}
+    singles = list(SINGLETONS)
+    rnd.shuffle(singles)
     for i in range(n):
-        if rnd.random() < noise_share:
-            # Unrelated one-off files: their own made-up vocabulary, shared with nothing.
-            own = ["".join(rnd.choice("bcdfghjklmnpqrstvwxz") + rnd.choice("aeiou")
-                           for _ in range(4)) for _ in range(8)]
-            name = f"{own[0]}_{rnd.choice(NOISE_WORDS)}_{i}.txt"
-            body = " ".join(rnd.choice(own) for _ in range(60))
+        if singles and rnd.random() < noise_share:
+            words = singles.pop().split()
+            name = f"{words[0]}_{words[1]}_{i}.txt"
+            body = " ".join(rnd.choice(words) for _ in range(60))
             labels[name] = None
         else:
             topic = rnd.choice(list(TOPICS))

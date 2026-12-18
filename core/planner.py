@@ -178,6 +178,12 @@ class Planner:
                     continue
                 order = np.argsort(-col, kind="stable")
                 best = int(order[0])
+                # Safety first: "keep X in place" beats a folder rule of the same
+                # instruction that matches X about as well.
+                keep = [int(k) for k in order if bops[k].op == "exclude"
+                        and col[k] > 0 and col[best] - col[k] <= TIE_MARGIN]
+                if keep:
+                    best = keep[0]
                 tied = [int(k) for k in order if col[k] > 0 and col[best] - col[k] <= TIE_MARGIN
                         and bops[k].op == "create_group"]
                 if len(tied) > 1 and bops[best].op == "create_group":

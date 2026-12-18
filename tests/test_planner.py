@@ -160,3 +160,11 @@ def test_incremental_cache_only_embeds_changed_files(tmp_path, db, topic_embedde
     (tmp_path / "resume_new.txt").write_text("resume")
     r2 = an.analyze(tmp_path, smart=True)
     assert r2.timings["embedded_new"] == 1
+
+
+def test_keep_in_place_wins_within_one_instruction(analyzed):
+    _, an, res = analyzed
+    groups = run(an, res, "put python files in Scripts and don't move python files")
+    assert "Scripts" not in groups
+    assert all(not k.endswith(".py") or k in res.excluded for k in res.excluded)
+    assert sum(1 for k in res.excluded if k.endswith(".py")) == 3

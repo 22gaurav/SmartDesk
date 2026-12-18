@@ -223,16 +223,14 @@ build.sh, build.ps1, SmartDeskAI.spec  PyInstaller packaging (macOS / Windows)
 
 ## Verification status
 
-Verified in a Linux container (Python 3.11, PySide6 6.12, offscreen Qt):
+Checked by CI (`.github/workflows/build.yml`) on every push:
 
-* 59 automated tests pass. They cover scanning, extraction fallbacks, clustering and anti-chaining, naming, duplicates, empty folders, permission errors, symlinks, moves, undo, partial-failure rollback, files changing between preview and apply, layout geometry and overlap checks, Finder override/Stacks/permission handling (mocked), and the full GUI flow (analyze → edit → apply → undo).
-* Benchmark with the TF-IDF fallback on a container CPU: 50 files ≈ 0.1 s warm, 200 files ≈ 0.3 s warm, 1,000 files ≈ 3.7 s.
+* **Linux** (offscreen Qt): the full suite passes, including the instruction parser, planner, local-LLM validation and the GUI flow (analyze → instruction → apply → undo).
+* **Windows** (windows-latest): the full suite passes, including the real Explorer tests. Every visible icon is listed (user, Public Desktop and system icons) and a full layout round trip moves the icons and checks they land where planned.
+* **macOS** arm64 (MiniLM) and Intel (TF-IDF fallback): the full suite passes and the packaged app passes `--selftest`.
+* **ai-quality** job (real MiniLM and real Qwen2.5 GGUF models through llama.cpp, CPU only):
+  * Qwen2.5 0.5B Q4_K_M: an instruction parses in about 14 s and adds about 0.7 GB RAM. Qwen2.5 1.5B Q4_K_M: about 23 s, about 1.9 GB. The deterministic rule parser handles most instructions first, so the model only runs for phrasing the parser can't read. All model answers are revalidated against the schema.
+  * MiniLM grouping on synthetic desktops: pairwise F1 0.97 at 50 files, about 0.87–0.88 at 500–2,000 files. A cold 2,000-file run takes about 57 s (embedding-bound) and peaks around 950 MB. Rules precision and recall on the demo desktop: 1.00.
+* Local TF-IDF benchmark (container CPU): F1 1.00 from 50 to 5,000 files; 5,000 files in about 9.4 s cold with a peak of about 1.5 GB.
 
-**Not verified yet** (needs a Mac; use `tests/macos_integration_test.py`):
-
-* real Finder AppleScript reads and writes, Finder's exact coordinate convention, and Sort By / Stacks detection on your macOS version
-* PyObjC screen geometry, Keychain storage and `renamex_np`
-* the MiniLM model and its timings on M1 (the container couldn't download it)
-* the PyInstaller `.app` build and the permission prompts
-
-If Finder positions icons slightly differently from the preview, the app reports this after applying. Run the integration test with `-s` to see the coordinates Finder reports.
+Still needs a real Mac by hand: Finder's exact coordinate convention on your macOS version and the permission prompts (use `tests/macos_integration_test.py -s`). If Finder positions icons slightly differently from the preview, the app reports this after applying.
