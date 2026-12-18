@@ -66,6 +66,18 @@ def selftest(out: Path) -> int:
             from integrations.windows_desktop import WindowsDesktopBridge
 
             report["desktop"] = str(WindowsDesktopBridge().desktop)
+        # Optional pieces: reported, never fatal.
+        from core.instructions import parse_instruction
+        from integrations.local_llm import llama_cpp_installed
+
+        report["rule_parser"] = len(parse_instruction(
+            "one folder for receipts, another for document images").operations) == 2
+        report["llama_cpp"] = llama_cpp_installed()
+        if report["llama_cpp"]:
+            import llama_cpp
+
+            report["llama_cpp_gpu"] = bool(llama_cpp.llama_supports_gpu_offload())
+        report["ok"] = report.get("ok") and report["rule_parser"]
     except Exception:
         report.update(ok=False, error=traceback.format_exc())
     out.write_text(json.dumps(report, indent=2))

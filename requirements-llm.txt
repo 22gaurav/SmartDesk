@@ -1,0 +1,8 @@
+# Optional: in-process local LLM for natural-language instructions (llama.cpp).
+# Prebuilt wheels: CPU  --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+#                  Metal (Apple Silicon) --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/metal
+# Without it, SmartDesk AI still understands common instructions with its rule parser,
+# and can use Ollama (https://ollama.com) instead.
+llama-cpp-python>=0.3.2
+# Optional OCR for photographed receipts and scans (needs the Tesseract program installed).
+# pytesseract>=0.3.10

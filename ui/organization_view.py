@@ -16,14 +16,18 @@ from PySide6.QtCore import QFileInfo, Qt
 from PySide6.QtGui import QColor, QBrush
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog,
                                QFileIconProvider, QHBoxLayout, QHeaderView, QInputDialog,
-                               QLabel, QMenu, QMessageBox, QPlainTextEdit, QProgressBar,
-                               QPushButton, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget, QDialog, QDialogButtonBox)
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+                               QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget, QDialog, QDialogButtonBox)
+
+import dataclasses
 
 from core.analyzer import AnalysisResult, layout_group_for
 from core.folder_namer import validate_name
+from core.instructions import Operation, parse_instruction
 from core.layout_engine import (LayoutItem, LayoutResult, ScreenInfo, apply_layout,
-                                compute_layout, finder_blockers)
+                                compute_layout, desktop_extras, finder_blockers)
 from core.organizer import Plan, PlanError, ProposedGroup, build_plan, execute_plan
 from core.scanner import ItemKind, is_protected_dir
 from core.settings import AGGRESSIVENESS, LAYOUT_STYLES
@@ -72,6 +76,7 @@ class ProposalTree(QTreeWidget):
         self.blockSignals(True)
         self.clear()
         self.meta = {}
+        self.ungrouped_item = None              # cleared above; groups go before it
         for g in result.groups:
             self._add_group(g)
         self.ungrouped_item = QTreeWidgetItem(["Ungrouped (stay where they are)", "", ""])
@@ -80,13 +85,25 @@ class ProposalTree(QTreeWidget):
         self.ungrouped_item.setForeground(0, QBrush(QColor("#8E8E93")))
         self.addTopLevelItem(self.ungrouped_item)
         for f in result.ungrouped:
-            self._add_file(self.ungrouped_item, f.path)
+            child = self._add_file(self.ungrouped_item, f.path)
+            why = result.excluded.get(str(f.path))
+            if why:
+                child.setToolTip(0, why[:1].upper() + why[1:])
+                child.setForeground(0, QBrush(QColor("#8E8E93")))
+        for g_item in self.group_items():
+            for i in range(g_item.childCount()):
+                c = g_item.child(i)
+                why = result.reasons.get(c.data(0, DATA))
+                if why:
+                    c.setToolTip(0, why)
         self.expandAll()
         self.blockSignals(False)
 
     def _add_group(self, g: ProposedGroup) -> QTreeWidgetItem:
         self.meta[g.gid] = g
-        item = QTreeWidgetItem([g.name, confidence_text(g.confidence) if g.confidence else "manual", ""])
+        label = ("your rule" if g.origin == "rule" else
+                 confidence_text(g.confidence) if g.confidence else "manual")
+        item = QTreeWidgetItem([g.name, label, ""])
         item.setData(0, KIND, "group")
         item.setData(0, DATA, g.gid)
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable |
@@ -94,6 +111,8 @@ class ProposalTree(QTreeWidget):
         item.setCheckState(0, Qt.Checked if g.included else Qt.Unchecked)
         item.setIcon(0, self._icons.icon(QFileIconProvider.Folder))
         tip = f"Keywords: {', '.join(g.keywords)}" if g.keywords else ""
+        if g.note:
+            tip = f"From your instruction: “{g.note}”" + (f"\n{tip}" if tip else "")
         if g.existing_match:
             tip += f"\nSimilar existing folder: {Path(g.existing_match).name} (right-click to use it)"
         item.setToolTip(0, tip)
@@ -130,9 +149,8 @@ class ProposalTree(QTreeWidget):
             g = self.meta[item.data(0, DATA)]
             files = [Path(item.child(i).data(0, DATA)) for i in range(item.childCount())
                      if item.child(i).checkState(0) == Qt.Checked]
-            out.append(ProposedGroup(g.gid, item.text(0), files, g.confidence, g.keywords,
-                                     g.existing_match, g.use_existing,
-                                     item.checkState(0) == Qt.Checked))
+            out.append(dataclasses.replace(g, name=item.text(0), files=files,
+                                           included=item.checkState(0) == Qt.Checked))
         return out
 
     def set_destinations(self, plan: Plan | None) -> None:
@@ -143,18 +161,24 @@ class ProposalTree(QTreeWidget):
             if g.use_existing and g.existing_match:
                 item.setText(2, f"Existing folder: {Path(g.existing_match).name}")
             elif item.checkState(0) == Qt.Checked:
-                folder = next((d.name for d in (plan.new_dirs if plan else [])
-                               if d.name.lower().startswith(item.text(0).lower())), item.text(0))
-                item.setText(2, f"New folder: {folder}")
+                first = next((m.dst.parent for m in (plan.moves if plan else [])
+                              if m.group == item.text(0)), None)
+                if first is None:
+                    item.setText(2, f"New folder: {item.text(0)}")
+                else:
+                    rel = first.relative_to(plan.target).as_posix()
+                    new = first in plan.new_dirs
+                    item.setText(2, f"{'New folder' if new else 'Existing folder'}: {rel}")
             else:
                 item.setText(2, "Excluded")
             for i in range(item.childCount()):
                 c = item.child(i)
                 d = dst.get(c.data(0, DATA))
-                c.setText(2, f"{d.parent.name}/{d.name}" if d else "stays")
+                c.setText(2, d.relative_to(plan.target).as_posix() if d else "stays")
         if self.ungrouped_item:
             for i in range(self.ungrouped_item.childCount()):
-                self.ungrouped_item.child(i).setText(2, "stays")
+                c = self.ungrouped_item.child(i)
+                c.setText(2, "stays (your rule)" if c.toolTip(0) else "stays")
         self.blockSignals(False)
 
     # ------------------------------------------------------------------ editing
@@ -302,6 +326,8 @@ class OrganizationView(QWidget):
         self.layout_result: LayoutResult | None = None
         self.edited_positions: dict[str, tuple[float, float]] | None = None
         self.worker: Worker | None = None
+        self.operations: list[Operation] = []       # natural-language rules, oldest first
+        self.extra_icons: list[dict] = []           # Public Desktop / system icons (Windows)
         self._build()
         self._reset()
 
@@ -359,6 +385,9 @@ class OrganizationView(QWidget):
         prog.addWidget(self.progress, 1)
         prog.addWidget(self.status)
         root.addLayout(prog)
+
+        if self.mode != "rearrange":
+            root.addWidget(self._build_instructions())
 
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
@@ -459,6 +488,150 @@ class OrganizationView(QWidget):
         footer.addWidget(self.apply_btn)
         root.addLayout(footer)
 
+    def _build_instructions(self) -> QWidget:
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        row = QHBoxLayout()
+        self.instruction = QLineEdit()
+        self.instruction.setPlaceholderText(
+            "Tell SmartDesk how to organize, e.g. “one folder for apps I made, another for "
+            "receipts” · “keep screenshots outside” · “organize receipts by year”")
+        self.instruction.returnPressed.connect(self.apply_instruction)
+        row.addWidget(self.instruction, 1)
+        self.instruct_btn = QPushButton("Apply Instruction")
+        self.instruct_btn.clicked.connect(self.apply_instruction)
+        row.addWidget(self.instruct_btn)
+        lay.addLayout(row)
+        rules_row = QHBoxLayout()
+        self.rules_list = QListWidget()
+        self.rules_list.setMaximumHeight(78)
+        self.rules_list.setToolTip("Your instructions, oldest first. Later ones win.")
+        rules_row.addWidget(self.rules_list, 1)
+        btns = QVBoxLayout()
+        remove = QPushButton("Remove")
+        remove.clicked.connect(self.remove_rule)
+        clear = QPushButton("Clear All")
+        clear.clicked.connect(self.clear_rules)
+        btns.addWidget(remove)
+        btns.addWidget(clear)
+        btns.addStretch(1)
+        rules_row.addLayout(btns)
+        lay.addLayout(rules_row)
+        self.rule_status = QLabel("")
+        self.rule_status.setObjectName("Subtitle")
+        self.rule_status.setWordWrap(True)
+        lay.addWidget(self.rule_status)
+        self._refresh_rules()
+        return box
+
+    def _refresh_rules(self) -> None:
+        if not hasattr(self, "rules_list"):
+            return
+        self.rules_list.clear()
+        for o in self.operations:
+            it = QListWidgetItem(o.describe())
+            it.setToolTip(f"From: “{o.source}”" if o.source else "")
+            it.setData(Qt.UserRole, o.seq)
+            self.rules_list.addItem(it)
+        self.rules_list.setVisible(bool(self.operations))
+
+    def remove_rule(self) -> None:
+        seqs = {i.data(Qt.UserRole) for i in self.rules_list.selectedItems()}
+        if not seqs:
+            return
+        self.operations = [o for o in self.operations if o.seq not in seqs]
+        self._rules_changed()
+
+    def clear_rules(self) -> None:
+        self.operations = []
+        self._rules_changed()
+
+    def _rules_changed(self) -> None:
+        self._refresh_rules()
+        if self.result is None:
+            self.rule_status.setText("Rules will be used when you press Analyze.")
+            return
+        analyzer, result, ops = self.ctx.analyzer(), self.result, list(self.operations)
+
+        def job(progress, cancelled):
+            progress("Updating the plan", 0.5)
+            return analyzer.replan(result, ops)
+
+        self._start_worker(job, self._replanned)
+
+    def apply_instruction(self) -> None:
+        text = self.instruction.text().strip()
+        if not text or (self.worker and self.worker.isRunning()):
+            return
+        seq = max((o.seq for o in self.operations), default=-1) + 1
+        parsed = parse_instruction(text, seq)
+        analyzer = self.ctx.analyzer()
+        llm = analyzer._llm() if parsed.unparsed else None
+        if parsed.unparsed and llm is None:
+            if not parsed.operations:
+                self.rule_status.setText(
+                    "I couldn't understand that instruction. Try phrasings like “put invoices "
+                    "in Bills” or “don't move PDFs”, or set up the local AI model in Settings "
+                    "for free-form instructions.")
+                return
+            self.rule_status.setText("Partly understood. Not understood: " +
+                                     "; ".join(f"“{u}”" for u in parsed.unparsed) +
+                                     ". The local AI model (Settings) can handle these.")
+        result = self.result
+        group_names = [g.name for g in result.groups] if result else []
+        existing = list(self.operations)
+        self.instruction.clear()
+
+        def job(progress, cancelled):
+            ops, problems, used_llm = list(parsed.operations), [], False
+            if parsed.unparsed and llm is not None:
+                progress(f"Asking the local AI model ({llm.name})", 0.3)
+                extra, problems = llm.parse_instruction(
+                    text if not parsed.operations else "; ".join(parsed.unparsed),
+                    group_names, seq + len(ops))
+                if not parsed.operations:
+                    ops = extra
+                else:
+                    ops += extra
+                used_llm = True
+            for i, o in enumerate(ops):          # one instruction = one priority batch
+                o.seq, o.batch = seq + i, seq
+                o.source = o.source or text
+            if result is not None and ops:
+                progress("Updating the plan", 0.7)
+                analyzer.replan(result, existing + ops)
+            return ops, problems, used_llm
+
+        def done(payload):
+            ops, problems, used_llm = payload
+            if not ops:
+                self.rule_status.setText("No usable rule found in that instruction" +
+                                         (f" ({problems[0]})" if problems else "") + ".")
+                return
+            self.operations = existing + ops
+            self._refresh_rules()
+            how = "local AI model" if used_llm else "built-in parser"
+            msg = f"Understood {len(ops)} rule(s) with the {how}."
+            if problems:
+                msg += " Ignored: " + "; ".join(problems[:2])
+            if result is None:
+                msg += " They will be used when you press Analyze."
+            self.rule_status.setText(msg)
+            if result is not None:
+                self._replanned(result)
+
+        self._start_worker(job, done)
+
+    def _replanned(self, result) -> None:
+        self.result = result
+        self.edited_positions = None
+        self.tree.load(result)
+        self._fill_details(result)
+        self._proposal_changed()
+        self.status.setText(f"Plan updated · {len(result.groups)} folders")
+
     def _set_preview_mode(self, mode: str) -> None:
         self.view_current.setChecked(mode == "current")
         self.view_proposed.setChecked(mode == "proposed")
@@ -538,16 +711,21 @@ class OrganizationView(QWidget):
         recursive = self.recursive.isChecked() if self.mode == "folder" else False
         target, finder, mode = self.target, self.ctx.finder, self.mode
         analyzer = self.ctx.analyzer()
+        ops = list(self.operations)
+        self.extra_icons = []
 
         def job(progress, cancelled):
             result = analyzer.analyze(target, smart=smart, recursive=recursive,
-                                      progress=progress, cancel=cancelled)
+                                      progress=progress, cancel=cancelled, operations=ops)
             positions, err, screen = {}, "", ScreenInfo()
             if mode in ("desktop", "rearrange"):
                 progress("Reading desktop icon positions", 0.95)
                 try:
                     screen = finder.screen_info()
                     positions = finder.read_positions()
+                    if hasattr(finder, "list_icons"):
+                        # Public Desktop shortcuts and system icons (Windows).
+                        self.extra_icons = finder.list_icons()
                 except FinderPermissionError as exc:
                     err = str(exc)
                 except Exception as exc:
@@ -640,6 +818,8 @@ class OrganizationView(QWidget):
             lines.append(f"  Files embedded this run (others from cache): {int(r.timings['embedded_new'])}")
         lines += ["", f"Files analysed: {len(r.files)}", f"Groups proposed: {len(r.groups)}",
                   f"Ungrouped files: {len(r.ungrouped)}"]
+        if r.notes:
+            lines += ["", "Your instructions:"] + [f"  • {n}" for n in r.notes]
         if r.warnings:
             lines += ["", "Warnings:"] + [f"  • {w}" for w in r.warnings]
         if r.scan.skipped:
@@ -717,9 +897,13 @@ class OrganizationView(QWidget):
             kind = it.kind.value if it.kind != ItemKind.BUNDLE else "file"
             items.append(LayoutItem(it.name, kind, layout_group_for(it, group_names),
                                     self.positions.get(it.name), it.name in pinned))
+        scanned = {i.name for i in items} | moved
+        items += desktop_extras(scanned, self.extra_icons)
         new_names = set()
         if self.mode == "desktop" and self.plan:
             for d in self.plan.new_dirs:
+                if d.parent != self.plan.target:
+                    continue                      # sub-folders are not desktop icons
                 new_names.add(d.name)
                 items.append(LayoutItem(d.name, "folder", "", None, False))
         return items, new_names

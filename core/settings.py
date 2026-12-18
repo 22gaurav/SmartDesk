@@ -14,7 +14,8 @@ AGGRESSIVENESS = {
 }
 
 LAYOUT_STYLES = ["Clean", "Category", "Compact", "Balanced"]
-NAMING_PROVIDERS = ["Keywords (offline)", "Ollama (local)", "OpenAI (cloud)"]
+NAMING_PROVIDERS = ["Keywords (offline)", "Local LLM", "OpenAI (cloud)"]
+LLM_BACKENDS = ["Off", "llama.cpp", "Ollama"]
 
 
 @dataclass
@@ -31,13 +32,20 @@ class Settings:
     pdf_pages: int = 3
     naming_provider: str = "Keywords (offline)"
     ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.2:3b"
+    ollama_model: str = "qwen2.5:1.5b"
     openai_model: str = "gpt-4.1-mini"
     cloud_naming_enabled: bool = False
     layout_style: str = "Clean"
     theme: str = "System"                 # System / Light / Dark
     demo_mode: bool = False
     pinned_icons: list[str] | None = None
+    # Local LLM (natural-language instructions, ambiguous files, optional naming)
+    llm_backend: str = "llama.cpp"        # Off / llama.cpp / Ollama
+    llm_model: str = ""                   # key in integrations.local_llm.MODELS ("" = auto)
+    llm_model_path: str = ""              # custom GGUF file (overrides llm_model)
+    llm_idle_unload_s: int = 120          # unload the LLM after this many idle seconds
+    low_memory_mode: bool | None = None   # None = decide from installed RAM
+    ocr_enabled: bool = True              # OCR document images only when a rule needs it
 
     @classmethod
     def load(cls, db: Database) -> "Settings":
@@ -46,6 +54,16 @@ class Settings:
         s = cls(**{k: v for k, v in stored.items() if k in known})
         if s.pinned_icons is None:
             s.pinned_icons = []
+        if s.naming_provider == "Ollama (local)":           # settings from v1.0
+            s.naming_provider, s.llm_backend = "Local LLM", "Ollama"
+        if s.naming_provider not in NAMING_PROVIDERS:
+            s.naming_provider = NAMING_PROVIDERS[0]
+        if s.llm_backend not in LLM_BACKENDS:
+            s.llm_backend = "llama.cpp"
+        if s.low_memory_mode is None:
+            from core.resources import low_memory_recommended
+
+            s.low_memory_mode = low_memory_recommended()
         return s
 
     def save(self, db: Database) -> None:

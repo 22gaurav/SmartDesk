@@ -57,6 +57,18 @@ TEXT_FILES = {
 SCREENSHOTS = ["Screenshot 2024-05-01 at 10.12.33.png", "Screenshot 2024-05-02 at 18.40.01.png",
                "Screenshot 2024-06-11 at 09.03.55.png"]
 FOLDERS = {"Projects": ["website", "portfolio.md"], "Photos 2023": ["IMG_0001.jpg", "IMG_0002.jpg"]}
+# Software projects the user made (recognised by their project files) and an installer.
+PROJECT_FOLDERS = {"weather_app": ["package.json", "index.js"],
+                   "expense_tracker": ["pyproject.toml", "tracker.py"]}
+INSTALLERS = ["WeatherApp-Setup-1.2.exe"]
+# Images: a photographed receipt and a scanned ID page (white paper with text lines),
+# and colourful camera photos with EXIF camera data.
+DOC_IMAGES = {"receipt_cafe_2024-03-02.jpg": ["CAFE MOCHA", "Receipt #2231", "Latte  4.50",
+                                              "Croissant 3.20", "Subtotal 7.70", "GST 0.39",
+                                              "TOTAL  8.09", "PAID - Card"],
+              "scan_passport_page.png": ["REPUBLIC OF INDIA", "PASSPORT", "Surname: SAMPLE",
+                                         "Given name: DEMO", "Date of birth 01/01/1990"]}
+PHOTOS = ["IMG_2041.jpg", "IMG_2042.jpg"]
 APPS = ["Calculator.app", "Visual Studio Code.app"]
 
 
@@ -107,6 +119,39 @@ def _write_png(path: Path, color: tuple[int, int, int]) -> None:
         path.write_bytes(b"\x89PNG\r\n\x1a\n")
 
 
+def _write_document_image(path: Path, lines: list[str]) -> None:
+    try:
+        from PIL import Image, ImageDraw
+
+        img = Image.new("RGB", (420, 600), (250, 250, 247))
+        d = ImageDraw.Draw(img)
+        for i, line in enumerate(lines):
+            d.text((30, 30 + i * 36), line, fill=(20, 20, 20))
+            d.line((30, 52 + i * 36, 390, 52 + i * 36), fill=(200, 200, 200))
+        img.save(path)
+    except Exception:
+        path.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+
+def _write_photo(path: Path, seed: int) -> None:
+    try:
+        import numpy as np
+        from PIL import Image
+
+        rng = np.random.default_rng(seed)
+        y, x = np.mgrid[0:240, 0:320]
+        r = (128 + 100 * np.sin(x / (17 + seed))).astype(np.uint8)
+        g = (128 + 100 * np.cos(y / (13 + seed))).astype(np.uint8)
+        b = rng.integers(40, 200, size=(240, 320), dtype=np.uint8)
+        img = Image.fromarray(np.dstack([r, g, b]), "RGB")
+        exif = Image.Exif()
+        exif[271], exif[272] = "Apple", "iPhone 15"            # Make, Model
+        exif[306] = f"2023:0{seed % 9 + 1}:14 10:00:00"         # DateTime
+        img.save(path, exif=exif)
+    except Exception:
+        path.write_bytes(b"\xff\xd8\xff")
+
+
 def create_demo_desktop(root: Path | None = None, reset: bool = True) -> Path:
     """Create (or recreate) the simulated desktop and return its path."""
     root = Path(root) if root else cache_dir() / "demo" / "Desktop"
@@ -135,6 +180,16 @@ def create_demo_desktop(root: Path | None = None, reset: bool = True) -> Path:
                 target.write_text("demo")
             else:
                 target.mkdir(exist_ok=True)
+    for folder, children in PROJECT_FOLDERS.items():
+        (root / folder).mkdir(exist_ok=True)
+        for child in children:
+            (root / folder / child).write_text("{}" if child.endswith(".json") else "# demo")
+    for name in INSTALLERS:
+        (root / name).write_bytes(b"MZ" + b"\0" * 64)
+    for name, lines in DOC_IMAGES.items():
+        _write_document_image(root / name, lines)
+    for i, name in enumerate(PHOTOS):
+        _write_photo(root / name, i + 1)
     for app in APPS:
         contents = root / app / "Contents"
         contents.mkdir(parents=True, exist_ok=True)

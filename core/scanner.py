@@ -53,7 +53,10 @@ for _cat, _exts in {
               "svg", "raw", "cr2", "nef", "dng", "psd", "ai", "sketch", "fig"],
     "video": ["mp4", "mov", "m4v", "avi", "mkv", "webm", "wmv", "flv"],
     "audio": ["mp3", "m4a", "wav", "aac", "flac", "ogg", "aiff", "aif", "opus"],
-    "archive": ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "iso", "pkg"],
+    "archive": ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "iso"],
+    # Installers and programs: grouped as applications, never opened or run.
+    "executable": ["exe", "msi", "msix", "appx", "apk", "aab", "ipa", "jar", "appimage",
+                   "deb", "rpm", "dmg", "pkg", "bat", "cmd", "ps1", "command"],
 }.items():
     for _e in _exts:
         CATEGORY_BY_EXT[_e] = _cat
@@ -61,7 +64,7 @@ for _cat, _exts in {
 TYPE_LABELS = {
     "pdf": "PDF document", "document": "Word processing document", "text": "Plain text note",
     "spreadsheet": "Spreadsheet", "presentation": "Presentation slides",
-    "code": "Source code", "image": "Image", "screenshot": "Screenshot image",
+    "code": "Source code", "executable": "Application or installer", "image": "Image", "screenshot": "Screenshot image",
     "video": "Video", "audio": "Audio recording", "archive": "Compressed archive",
     "folder": "Folder", "application": "Application", "alias": "Alias shortcut",
     "shortcut": "Internet shortcut", "other": "File",

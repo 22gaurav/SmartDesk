@@ -2,7 +2,7 @@
 
 Every extractor reads only a bounded slice of the file (first pages, first
 characters, first rows) and falls back to filename + metadata on any error.
-No OCR, image captioning or transcription is performed.
+Images get cheap thumbnail features (perceptual hash, document score). OCR is\nonly run later, on demand, when a user rule needs the text of a document image.
 """
 from __future__ import annotations
 
@@ -194,6 +194,12 @@ def _image(path: Path, _: int, __: int) -> Extracted:
                     meta[tag] = str(value)[:60]
     except Exception:
         meta.update(_mdls(path))
+    # Thumbnail-sized features: perceptual hash and "looks like a scanned document".
+    from core.image_features import analyze_image
+
+    feats = analyze_image(path)
+    if feats is not None:
+        meta.update({k: v for k, v in feats.to_meta().items() if k != "dimensions"})
     return Extracted(text="", metadata=meta)
 
 
@@ -279,7 +285,10 @@ def build_representation(item: ScanItem, extracted: Extracted, include_content: 
         lines.append(f"Keywords: {', '.join(extracted.keywords)}")
     if item.sample_children:
         lines.append(f"Contains: {', '.join(clean_filename(c) for c in item.sample_children)}")
-    meta = {k: v for k, v in extracted.metadata.items() if v}
+    meta = {k: v for k, v in extracted.metadata.items()
+            if v and k not in ("dhash", "doc_score", "colorful", "camera")}
+    if extracted.metadata.get("doc_score") and float(extracted.metadata["doc_score"]) >= 0.6:
+        lines.append("Looks like: scanned document or photo of paper")
     if meta:
         lines.append("Metadata: " + "; ".join(f"{k} {v}" for k, v in list(meta.items())[:5]))
     if include_content and extracted.text:

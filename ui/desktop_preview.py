@@ -27,8 +27,9 @@ class IconItem(QGraphicsRectItem):
         self.layout_item = item
         self.setBrush(QBrush(QColor(color)))
         self.setPen(QPen(QColor(0, 0, 0, 60), 1))
-        self.setToolTip(f"{item.name}\n{item.group or item.kind}")
-        label = QGraphicsSimpleTextItem(_elide(item.name, 14), self)
+        self.setToolTip(f"{item.label or item.name}\n{item.group or item.kind}"
+                        + ("\n(Public Desktop)" if item.source == "public" else ""))
+        label = QGraphicsSimpleTextItem(_elide(item.label or item.name, 14), self)
         font = QFont()
         font.setPointSizeF(max(7.0, size * 0.17))
         label.setFont(font)

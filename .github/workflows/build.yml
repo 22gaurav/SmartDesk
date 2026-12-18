@@ -40,6 +40,10 @@ jobs:
           python -m pip install --upgrade pip wheel
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r requirements.txt
+      - name: Optional local LLM engine (prebuilt llama.cpp wheel)
+        continue-on-error: true
+        run: |
+          python -m pip install --only-binary=:all: --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements-llm.txt
       - name: Tests (incl. real Explorer, Credential Manager and no-replace rename)
         env:
           SMARTDESK_WIN_IT_WRITE: "1"
@@ -96,6 +100,11 @@ jobs:
           python -m pip install --upgrade pip wheel
           python -m pip install --prefer-binary -r requirements.txt
           python -m pip list | grep -i -E "^(torch|numpy|pymupdf|sentence|transformers|faiss|setuptools|pyinstaller) "
+      - name: Optional local LLM engine (prebuilt llama.cpp wheel, Metal on Apple Silicon)
+        continue-on-error: true
+        run: |
+          idx=https://abetlen.github.io/llama-cpp-python/whl/$([ "$SMARTDESK_ARCH" = arm64 ] && echo metal || echo cpu)
+          python -m pip install --only-binary=:all: --extra-index-url "$idx" -r requirements-llm.txt
       - name: Tests
         run: python -m pytest -q tests
       - name: Build with PyInstaller
@@ -121,6 +130,53 @@ jobs:
         with:
           name: ${{ matrix.zip }}
           path: ${{ matrix.zip }}
+          retention-days: 30
+
+  # Real-model checks: MiniLM grouping quality and a quantized local LLM through llama.cpp.
+  ai-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Qt system libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Install (CPU PyTorch, MiniLM, llama.cpp)
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          grep -v -E "^(pyinstaller)" requirements.txt > req-ci.txt
+          python -m pip install -r req-ci.txt
+          python -m pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements-llm.txt
+      - name: Download quantized models
+        run: |
+          mkdir -p models
+          base=https://huggingface.co/Qwen
+          curl -sSfL -o models/qwen2.5-0.5b-instruct-q4_k_m.gguf "$base/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          curl -sSfL -o models/qwen2.5-1.5b-instruct-q4_k_m.gguf "$base/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+          ls -la models
+      - name: Local LLM understands instructions (Qwen2.5 0.5B, low-memory model)
+        env:
+          SMARTDESK_LLM_MODEL: models/qwen2.5-0.5b-instruct-q4_k_m.gguf
+        run: python -m pytest -s -q tests/test_local_llm.py -k real
+      - name: Local LLM understands instructions (Qwen2.5 1.5B, default model)
+        env:
+          SMARTDESK_LLM_MODEL: models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+        run: python -m pytest -s -q tests/test_local_llm.py -k real
+      - name: Full test suite with MiniLM installed
+        run: python -m pytest -q tests
+      - name: Benchmark (time, peak RAM, grouping quality) with MiniLM
+        run: |
+          python benchmark.py --sizes 50 500 2000 --json bench-smart.json
+          python benchmark.py --sizes 500 --low-memory --json bench-lowmem.json
+          python benchmark.py --sizes 2000 --quick --json bench-quick.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: bench-*.json
           retention-days: 30
 
   # Publishes a GitHub Release when a v* tag is pushed, or when the `release` branch is

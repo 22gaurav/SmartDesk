@@ -68,27 +68,39 @@ class LexicalEmbedder:
             return np.zeros((0, 1), dtype=np.float32)
         stop = list(ENGLISH_STOP_WORDS.union(self.LABEL_WORDS))
         blocks = []
-        for vec in (
-            TfidfVectorizer(stop_words=stop, sublinear_tf=True, token_pattern=r"[A-Za-z]{3,}",
-                            min_df=1),
-            TfidfVectorizer(analyzer="char_wb", ngram_range=(4, 5), sublinear_tf=True,
-                            preprocessor=lambda t: " ".join(
-                                w for w in t.lower().split() if w.strip(":,") not in stop)),
+        self._fitted = []
+        for vec, weight in (
+            # Vocabulary caps bound memory on large folders (dense float32 matrix).
+            (TfidfVectorizer(stop_words=stop, sublinear_tf=True, token_pattern=r"[A-Za-z]{3,}",
+                             min_df=1, max_features=6000, dtype=np.float32), 1.0),
+            (TfidfVectorizer(analyzer="char_wb", ngram_range=(4, 5), sublinear_tf=True,
+                             max_features=10000, dtype=np.float32,
+                             preprocessor=lambda t: " ".join(
+                                 w for w in t.lower().split() if w.strip(":,") not in stop)), 0.6),
         ):
             try:
-                blocks.append(vec.fit_transform(texts).toarray())
+                blocks.append(vec.fit_transform(texts).toarray() * weight)
+                self._fitted.append((vec, weight))
             except ValueError:   # empty vocabulary
                 continue
         if not blocks:
             return normalize(np.ones((len(texts), 1), dtype=np.float32))
-        combined = np.hstack([blocks[0]] + [b * 0.6 for b in blocks[1:]])
-        return normalize(combined)
+        return normalize(np.hstack(blocks))
+
+    def transform(self, texts: Sequence[str]) -> np.ndarray:
+        """Project new text (e.g. an instruction) into the space fitted by ``encode``."""
+        fitted = getattr(self, "_fitted", [])
+        if not fitted:
+            return np.zeros((len(texts), 1), dtype=np.float32)
+        return normalize(np.hstack([v.transform(list(texts)).toarray() * w for v, w in fitted]))
 
 
 class SentenceTransformerEmbedder:
     """Lazy wrapper around sentence-transformers' all-MiniLM-L6-v2."""
 
-    model_version = "all-MiniLM-L6-v2@1"
+    # @2: inputs truncated at 128 tokens (the length MiniLM was trained with; ~2x faster).
+    model_version = "all-MiniLM-L6-v2@2"
+    MAX_TOKENS = 128
     cacheable = True
     _shared_model = None
     _lock = threading.Lock()
@@ -120,31 +132,66 @@ class SentenceTransformerEmbedder:
             start = time.perf_counter()
             from sentence_transformers import SentenceTransformer
 
-            device = "cpu"
-            try:
-                import torch
-
-                if torch.backends.mps.is_available():
-                    device = "mps"
-            except Exception:
-                pass
+            device = pick_torch_device()
             folder = cache_dir() / "models"
             folder.mkdir(parents=True, exist_ok=True)
             cls._shared_model = SentenceTransformer(MODEL_NAME, device=device,
                                                     cache_folder=str(folder))
+            cls._shared_model.max_seq_length = cls.MAX_TOKENS
             cls.last_load_seconds = time.perf_counter() - start
             cls.last_load_was_cold = True
             log.info("Loaded %s on %s in %.2fs", MODEL_NAME, device, cls.last_load_seconds)
             return cls._shared_model
 
+    @classmethod
+    def unload(cls) -> bool:
+        """Release the model (low-memory mode does this before loading the LLM)."""
+        with cls._lock:
+            if cls._shared_model is None:
+                return False
+            cls._shared_model = None
+        import gc
+
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+                torch.mps.empty_cache()
+        except Exception:
+            pass
+        log.info("Unloaded %s", MODEL_NAME)
+        return True
+
     def encode(self, texts: Sequence[str]) -> np.ndarray:
         model = self.load()
         if not texts:
             return np.zeros((0, 384), dtype=np.float32)
-        vectors = model.encode(list(texts), batch_size=self.batch_size,
-                               normalize_embeddings=True, show_progress_bar=False,
-                               convert_to_numpy=True)
-        return normalize(vectors)
+        # Batches bound peak memory: one batch of tokenised text is alive at a time.
+        out = []
+        texts = list(texts)
+        for start in range(0, len(texts), self.batch_size * 8):
+            chunk = texts[start:start + self.batch_size * 8]
+            out.append(model.encode(chunk, batch_size=self.batch_size,
+                                    normalize_embeddings=True, show_progress_bar=False,
+                                    convert_to_numpy=True))
+        return normalize(np.vstack(out))
+
+
+def pick_torch_device() -> str:
+    """CUDA GPU, Apple GPU (MPS) or CPU, whichever is available."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda"
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return "mps"
+    except Exception:
+        pass
+    return "cpu"
 
 
 @dataclass

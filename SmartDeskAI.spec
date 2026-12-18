@@ -5,7 +5,7 @@
 import os
 import sys
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
@@ -35,12 +35,17 @@ datas = (_safe(collect_data_files, "sentence_transformers")
 # transformers imports kernels, which reads a bundled JSON file at import time; without it
 # the AI model silently fails to load in the packaged app.
 datas += _safe(collect_data_files, "kernels")
+# Optional local LLM (llama-cpp-python): its shared library and chat templates.
+binaries = _safe(collect_dynamic_libs, "llama_cpp")
+datas += _safe(collect_data_files, "llama_cpp")
+hidden += _safe(collect_submodules, "llama_cpp")
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
     hiddenimports=hidden,
     datas=datas,
+    binaries=binaries,
     excludes=["tkinter", "matplotlib", "IPython", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick3D",
               "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization"],
@@ -76,8 +81,8 @@ if IS_MAC:
         info_plist={
             "CFBundleName": "SmartDesk AI",
             "CFBundleDisplayName": "SmartDesk AI",
-            "CFBundleShortVersionString": "1.0.0",
-            "CFBundleVersion": "1.0.0",
+            "CFBundleShortVersionString": "1.1.0",
+            "CFBundleVersion": "1.1.0",
             "LSMinimumSystemVersion": "12.0",
             "LSArchitecturePriority": [MAC_ARCH],
             "NSHighResolutionCapable": True,

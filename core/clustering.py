@@ -80,27 +80,49 @@ def _mean_pairwise_fast(emb: np.ndarray, members: list[int]) -> float:
 
 def _merge_similar(clusters: list[list[int]], emb: np.ndarray, merge_at: float,
                    cohesion: float) -> list[list[int]]:
-    """Join groups whose centroids are very close (top-k limits can split a big topic)."""
+    """Join groups whose centroids are very close (top-k limits can split a big topic).
+
+    Greedy: repeatedly merge the closest pair of centroids whose union still passes the
+    cohesion bar. Centroid sums are updated incrementally (one row per merge), so this
+    is O(G·d) per merge instead of recomputing every centroid each time.
+    """
     groups = [list(c) for c in clusters]
-    while len(groups) > 1:
-        cents = np.stack([emb[g].mean(axis=0) for g in groups])
-        cents /= np.linalg.norm(cents, axis=1, keepdims=True) + 1e-9
-        sims = cents @ cents.T
-        np.fill_diagonal(sims, -1.0)
-        merged = False
-        for flat in np.argsort(-sims, axis=None):
-            i, j = divmod(int(flat), len(groups))
-            if sims[i, j] < merge_at:
-                break
-            union = groups[i] + groups[j]
-            if _mean_pairwise_fast(emb, union) >= cohesion:
-                groups[i] = union
-                groups.pop(j)
-                merged = True
-                break
-        if not merged:
+    g = len(groups)
+    if g < 2:
+        return groups
+    sums = np.stack([emb[c].sum(axis=0) for c in groups]).astype(np.float64)
+    sizes = np.array([len(c) for c in groups], dtype=np.float64)
+
+    def unit(v: np.ndarray) -> np.ndarray:
+        n = np.linalg.norm(v, axis=-1, keepdims=True)
+        return v / (n + 1e-9)
+
+    cents = unit(sums)
+    sims = cents @ cents.T
+    np.fill_diagonal(sims, -np.inf)
+    alive = np.ones(g, dtype=bool)
+    while True:
+        flat = int(np.argmax(sims))
+        i, j = divmod(flat, g)
+        if sims[i, j] < merge_at:
             break
-    return groups
+        total = sums[i] + sums[j]
+        n = sizes[i] + sizes[j]
+        if (total @ total - n) / (n * (n - 1)) >= cohesion:   # mean pairwise cosine
+            groups[i] += groups[j]
+            groups[j] = []
+            sums[i], sizes[i] = total, n
+            alive[j] = False
+            sims[j, :] = sims[:, j] = -np.inf
+            cents[i] = unit(total)
+            row = cents @ cents[i]
+            row[~alive] = -np.inf
+            row[i] = -np.inf
+            sims[i, :] = row
+            sims[:, i] = row
+        else:
+            sims[i, j] = sims[j, i] = -np.inf            # this pair never merges
+    return [c for c in groups if c]
 
 
 def _attach_leftovers(groups: list[list[int]], emb: np.ndarray, n: int, min_group: int,
