@@ -78,7 +78,20 @@ def models_dir() -> Path:
 
 
 def model_path(key: str) -> Path:
-    return models_dir() / MODELS[key].filename
+    """The model file: the copy shipped inside the app if there is one, else the download."""
+    from core.bundled import bundled_gguf
+
+    return bundled_gguf(MODELS[key].filename) or models_dir() / MODELS[key].filename
+
+
+def bundled_model_key() -> str:
+    """The key of a model shipped inside the app, or ''."""
+    from core.bundled import bundled_gguf
+
+    for key in (DEFAULT_MODEL, LOW_MEMORY_MODEL):
+        if bundled_gguf(MODELS[key].filename):
+            return key
+    return ""
 
 
 def llama_cpp_installed() -> bool:
@@ -475,7 +488,10 @@ def make_local_llm(settings) -> LocalLLM | None:
         path = getattr(settings, "llm_model_path", "") or ""
         if not path:
             model = getattr(settings, "llm_model", "") or (LOW_MEMORY_MODEL if low else DEFAULT_MODEL)
-            path = str(model_path(model if model in MODELS else DEFAULT_MODEL))
+            model = model if model in MODELS else DEFAULT_MODEL
+            if not model_path(model).exists() and bundled_model_key():
+                model = bundled_model_key()       # the model shipped with the app
+            path = str(model_path(model))
         key = ("llama.cpp", path, idle, low)
     if key in _SHARED:
         return _SHARED[key]

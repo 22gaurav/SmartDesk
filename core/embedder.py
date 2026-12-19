@@ -135,8 +135,11 @@ class SentenceTransformerEmbedder:
             device = pick_torch_device()
             folder = cache_dir() / "models"
             folder.mkdir(parents=True, exist_ok=True)
-            cls._shared_model = SentenceTransformer(MODEL_NAME, device=device,
-                                                    cache_folder=str(folder))
+            from core.bundled import bundled_minilm
+
+            local = bundled_minilm()            # shipped inside the app: no download
+            cls._shared_model = SentenceTransformer(str(local) if local else MODEL_NAME,
+                                                    device=device, cache_folder=str(folder))
             cls._shared_model.max_seq_length = cls.MAX_TOKENS
             cls.last_load_seconds = time.perf_counter() - start
             cls.last_load_was_cold = True

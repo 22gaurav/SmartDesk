@@ -39,6 +39,14 @@ datas += _safe(collect_data_files, "kernels")
 binaries = _safe(collect_dynamic_libs, "llama_cpp")
 datas += _safe(collect_data_files, "llama_cpp")
 hidden += _safe(collect_submodules, "llama_cpp")
+# Models shipped inside the app (fetched by tools/fetch_models.py before the build), so
+# nothing has to be downloaded after unzipping.
+if os.path.isdir("models"):
+    for _root, _dirs, _files in os.walk("models"):
+        for _f in _files:
+            if not _f.endswith(".part"):
+                datas.append((os.path.join(_root, _f), _root))
+    print("SmartDesk: bundling", sorted(os.listdir("models")))
 
 a = Analysis(
     ["main.py"],
@@ -81,8 +89,8 @@ if IS_MAC:
         info_plist={
             "CFBundleName": "SmartDesk AI",
             "CFBundleDisplayName": "SmartDesk AI",
-            "CFBundleShortVersionString": "1.1.0",
-            "CFBundleVersion": "1.1.0",
+            "CFBundleShortVersionString": "1.1.1",
+            "CFBundleVersion": "1.1.1",
             "LSMinimumSystemVersion": "12.0",
             "LSArchitecturePriority": [MAC_ARCH],
             "NSHighResolutionCapable": True,

@@ -33,6 +33,7 @@ def selftest(out: Path) -> int:
     faiss and torch) that only show up in a frozen build.
     """
     import json
+    import time
     import traceback
 
     report: dict = {"platform": sys.platform, "frozen": bool(getattr(sys, "frozen", False))}
@@ -77,7 +78,25 @@ def selftest(out: Path) -> int:
             import llama_cpp
 
             report["llama_cpp_gpu"] = bool(llama_cpp.llama_supports_gpu_offload())
-        report["ok"] = report.get("ok") and report["rule_parser"]
+        from core.bundled import bundled_minilm
+        from integrations.local_llm import bundled_model_key
+
+        report["bundled_minilm"] = bundled_minilm() is not None
+        report["bundled_llm"] = bundled_model_key() or None
+        llm_ok = True
+        if report["bundled_llm"] and report["llama_cpp"]:
+            # The shipped model must really answer inside the packaged app.
+            from integrations.local_llm import LocalLLM, LlamaCppBackend, model_path
+
+            t0 = time.perf_counter()
+            llm = LocalLLM(LlamaCppBackend(model_path(report["bundled_llm"]), n_ctx=2048),
+                           idle_seconds=0)
+            ops, _ = llm.parse_instruction("Put all my receipts in one folder called Bills.", [])
+            llm.unload()
+            report["bundled_llm_ops"] = [o.describe() for o in ops]
+            report["bundled_llm_seconds"] = round(time.perf_counter() - t0, 1)
+            llm_ok = bool(ops)
+        report["ok"] = report.get("ok") and report["rule_parser"] and llm_ok
     except Exception:
         report.update(ok=False, error=traceback.format_exc())
     out.write_text(json.dumps(report, indent=2))

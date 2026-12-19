@@ -180,7 +180,7 @@ How a plan is built (the LLM never classifies files one by one):
 
 | Engine | Setup | Notes |
 |---|---|---|
-| llama.cpp (default) | `pip install -r requirements-llm.txt` (release builds include it), then **Settings → Local AI model → Download Model** | Qwen2.5 1.5B Instruct Q4_K_M (~1.1 GB, ~1.5 GB RAM while loaded), or Qwen2.5 0.5B (~0.4 GB) in low-memory mode, or any `.gguf` file you choose. GPU offload (Metal on Apple Silicon, CUDA/Vulkan builds) is used automatically when available. |
+| llama.cpp (default) | Release builds include the engine and the 1.5B model (nothing to download). From source: `pip install -r requirements-llm.txt`, then `python tools/fetch_models.py` or **Settings → Local AI model → Download Model** | Qwen2.5 1.5B Instruct Q4_K_M (~1.1 GB, ~1.5 GB RAM while loaded), or Qwen2.5 0.5B (~0.4 GB) in low-memory mode, or any `.gguf` file you choose. GPU offload (Metal on Apple Silicon, CUDA/Vulkan builds) is used automatically when available. |
 | Ollama | `ollama pull qwen2.5:1.5b`, choose **Ollama** in Settings | Uses your running Ollama; SmartDesk asks it to unload the model after the idle time. |
 
 The model loads on first use and is unloaded after **Unload when idle** (default 120 s). **Low-memory mode** (on by default below 6 GB RAM) uses the 0.5B model, smaller batches and fewer parallel reads, and releases the embedding model before loading the LLM so only one AI model is in memory at a time.

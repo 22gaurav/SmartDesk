@@ -48,6 +48,8 @@ jobs:
         env:
           SMARTDESK_WIN_IT_WRITE: "1"
         run: python -m pytest -v tests
+      - name: Fetch the models shipped inside the app (MiniLM + Qwen2.5 1.5B)
+        run: python tools/fetch_models.py
       - name: Build with PyInstaller
         run: python -m PyInstaller --noconfirm SmartDeskAI.spec
       - name: Self-test the packaged app (model + faiss + torch)
@@ -107,6 +109,9 @@ jobs:
           python -m pip install --only-binary=:all: --extra-index-url "$idx" -r requirements-llm.txt
       - name: Tests
         run: python -m pytest -q tests
+      - name: Fetch the models shipped inside the app
+        # Intel Macs have no PyTorch, so they ship only the local LLM.
+        run: python tools/fetch_models.py $([ "$SMARTDESK_ARCH" = x86_64 ] && echo --no-minilm)
       - name: Build with PyInstaller
         run: |
           python -m PyInstaller --noconfirm SmartDeskAI.spec
