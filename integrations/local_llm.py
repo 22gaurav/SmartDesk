@@ -443,6 +443,25 @@ class LocalLLM:
 _SHARED: dict[tuple, LocalLLM] = {}
 
 
+OLLAMA_PREFERRED = ("qwen2.5:1.5b", "qwen2.5:3b", "qwen2.5", "llama3.2:3b", "llama3.2",
+                    "qwen3", "gemma3", "phi3", "phi4-mini", "mistral", "llama3.1")
+
+
+def find_ollama_model(url: str = "http://localhost:11434", preferred: str = "") -> str:
+    """A chat model the local Ollama already has, or '' when Ollama isn't running."""
+    try:
+        with urllib.request.urlopen(f"{url}/api/tags", timeout=1.5) as resp:
+            names = [m.get("name", "") for m in json.loads(resp.read().decode()).get("models", [])]
+    except Exception:
+        return ""
+    names = [n for n in names if n and "embed" not in n.lower()]
+    for want in ((preferred,) if preferred else ()) + OLLAMA_PREFERRED:
+        for n in names:
+            if n == want or n == f"{want}:latest" or n.split(":")[0] == want:
+                return n
+    return names[0] if names else ""
+
+
 def make_local_llm(settings) -> LocalLLM | None:
     """The configured local LLM (shared per configuration), or None when it is off."""
     backend_name = getattr(settings, "llm_backend", "Off")
