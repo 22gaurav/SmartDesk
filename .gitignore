@@ -6,3 +6,4 @@ dist/
 .pytest_cache/
 .DS_Store
 *.sqlite3
+models/

@@ -504,7 +504,9 @@ class OrganizationView(QWidget):
         self.instruct_btn.clicked.connect(self.apply_instruction)
         row.addWidget(self.instruct_btn)
         lay.addLayout(row)
-        rules_row = QHBoxLayout()
+        self.rules_box = QWidget()
+        rules_row = QHBoxLayout(self.rules_box)
+        rules_row.setContentsMargins(0, 0, 0, 0)
         self.rules_list = QListWidget()
         self.rules_list.setMaximumHeight(78)
         self.rules_list.setToolTip("Your instructions, oldest first. Later ones win.")
@@ -514,11 +516,12 @@ class OrganizationView(QWidget):
         remove.clicked.connect(self.remove_rule)
         clear = QPushButton("Clear All")
         clear.clicked.connect(self.clear_rules)
-        btns.addWidget(remove)
-        btns.addWidget(clear)
+        for b in (remove, clear):
+            b.setFixedWidth(110)
+            btns.addWidget(b)
         btns.addStretch(1)
         rules_row.addLayout(btns)
-        lay.addLayout(rules_row)
+        lay.addWidget(self.rules_box)
         self.rule_status = QLabel("")
         self.rule_status.setObjectName("Subtitle")
         self.rule_status.setWordWrap(True)
@@ -535,7 +538,7 @@ class OrganizationView(QWidget):
             it.setToolTip(f"From: “{o.source}”" if o.source else "")
             it.setData(Qt.UserRole, o.seq)
             self.rules_list.addItem(it)
-        self.rules_list.setVisible(bool(self.operations))
+        self.rules_box.setVisible(bool(self.operations))
 
     def remove_rule(self) -> None:
         seqs = {i.data(Qt.UserRole) for i in self.rules_list.selectedItems()}
@@ -572,9 +575,10 @@ class OrganizationView(QWidget):
         if parsed.unparsed and llm is None:
             if not parsed.operations:
                 self.rule_status.setText(
-                    "I couldn't understand that instruction. Try phrasings like “put invoices "
-                    "in Bills” or “don't move PDFs”, or set up the local AI model in Settings "
-                    "for free-form instructions.")
+                    "I couldn't understand: " + "; ".join(f"“{u}”" for u in parsed.unparsed[:3]) +
+                    ". Try phrasings like “receipts in one folder, screenshots in another "
+                    "folder” or “don't move PDFs”. For free-form sentences, download the local "
+                    "AI model in Settings → Local AI model, or start Ollama.")
                 return
             self.rule_status.setText("Partly understood. Not understood: " +
                                      "; ".join(f"“{u}”" for u in parsed.unparsed) +

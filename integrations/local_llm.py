@@ -78,15 +78,99 @@ def models_dir() -> Path:
 
 
 def model_path(key: str) -> Path:
-    return models_dir() / MODELS[key].filename
+    """The model file: the copy shipped inside the app if there is one, else the download."""
+    from core.bundled import bundled_gguf
+
+    return bundled_gguf(MODELS[key].filename) or models_dir() / MODELS[key].filename
+
+
+def bundled_model_key() -> str:
+    """The key of a model shipped inside the app, or ''."""
+    from core.bundled import bundled_gguf
+
+    for key in (DEFAULT_MODEL, LOW_MEMORY_MODEL):
+        if bundled_gguf(MODELS[key].filename):
+            return key
+    return ""
 
 
 def llama_cpp_installed() -> bool:
+    """Whether llama-cpp-python is present (without loading its native library)."""
+    import importlib.util
+
     try:
-        import llama_cpp  # noqa: F401
-        return True
+        return importlib.util.find_spec("llama_cpp") is not None
     except Exception:
         return False
+
+
+_USABLE: bool | None = None
+
+
+def probe_command() -> list[str]:
+    import sys
+
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--probe-llama"]
+    main = Path(__file__).resolve().parent.parent / "main.py"
+    return [sys.executable, str(main), "--probe-llama"]
+
+
+def llama_cpp_usable() -> bool:
+    """Whether llama.cpp runs on this CPU, checked once in a separate process.
+
+    A llama.cpp build that uses CPU instructions this machine lacks crashes the whole
+    process ("illegal instruction"), so it is never loaded in the app before this passes.
+    """
+    global _USABLE
+    if _USABLE is not None:
+        return _USABLE
+    if not llama_cpp_installed():
+        _USABLE = False
+        return False
+    import subprocess
+    import sys
+
+    marker = cache_dir() / "llm" / "llama_cpp_probe.json"
+    stamp = ""
+    try:
+        import importlib.metadata as md
+
+        stamp = f"{md.version('llama_cpp_python')}|{sys.executable}|{os.path.getmtime(sys.executable)}"
+    except Exception:
+        stamp = sys.executable
+    try:
+        cached = json.loads(marker.read_text())
+        if cached.get("stamp") == stamp:
+            _USABLE = bool(cached.get("ok"))
+            return _USABLE
+    except Exception:
+        pass
+    flags = 0x08000000 if sys.platform == "win32" else 0        # CREATE_NO_WINDOW
+    try:
+        r = subprocess.run(probe_command(), capture_output=True, timeout=90, creationflags=flags)
+        _USABLE = r.returncode == 0
+        if not _USABLE:
+            log.warning("llama.cpp does not run on this computer (exit %s): %s",
+                        r.returncode, r.stderr.decode(errors="replace")[-400:])
+    except Exception as exc:
+        log.warning("llama.cpp probe failed: %s", exc)
+        _USABLE = False
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"stamp": stamp, "ok": _USABLE}))
+    except Exception:
+        pass
+    return _USABLE
+
+
+def probe_llama_cpp() -> int:
+    """Body of `--probe-llama`: load the native library and touch it."""
+    import llama_cpp
+
+    llama_cpp.llama_backend_init()
+    llama_cpp.llama_supports_gpu_offload()
+    return 0
 
 
 def download_model(key: str, progress: Callable[[str, float], None] | None = None,
@@ -135,6 +219,8 @@ class LlamaCppBackend:
     def available(self) -> tuple[bool, str]:
         if not llama_cpp_installed():
             return False, "llama-cpp-python is not installed"
+        if not llama_cpp_usable():
+            return False, "the llama.cpp engine does not run on this computer's processor"
         if not self.path.is_file():
             return False, f"Model file not found: {self.path.name} (download it in Settings)"
         return True, ""
@@ -443,6 +529,25 @@ class LocalLLM:
 _SHARED: dict[tuple, LocalLLM] = {}
 
 
+OLLAMA_PREFERRED = ("qwen2.5:1.5b", "qwen2.5:3b", "qwen2.5", "llama3.2:3b", "llama3.2",
+                    "qwen3", "gemma3", "phi3", "phi4-mini", "mistral", "llama3.1")
+
+
+def find_ollama_model(url: str = "http://localhost:11434", preferred: str = "") -> str:
+    """A chat model the local Ollama already has, or '' when Ollama isn't running."""
+    try:
+        with urllib.request.urlopen(f"{url}/api/tags", timeout=1.5) as resp:
+            names = [m.get("name", "") for m in json.loads(resp.read().decode()).get("models", [])]
+    except Exception:
+        return ""
+    names = [n for n in names if n and "embed" not in n.lower()]
+    for want in ((preferred,) if preferred else ()) + OLLAMA_PREFERRED:
+        for n in names:
+            if n == want or n == f"{want}:latest" or n.split(":")[0] == want:
+                return n
+    return names[0] if names else ""
+
+
 def make_local_llm(settings) -> LocalLLM | None:
     """The configured local LLM (shared per configuration), or None when it is off."""
     backend_name = getattr(settings, "llm_backend", "Off")
@@ -456,7 +561,10 @@ def make_local_llm(settings) -> LocalLLM | None:
         path = getattr(settings, "llm_model_path", "") or ""
         if not path:
             model = getattr(settings, "llm_model", "") or (LOW_MEMORY_MODEL if low else DEFAULT_MODEL)
-            path = str(model_path(model if model in MODELS else DEFAULT_MODEL))
+            model = model if model in MODELS else DEFAULT_MODEL
+            if not model_path(model).exists() and bundled_model_key():
+                model = bundled_model_key()       # the model shipped with the app
+            path = str(model_path(model))
         key = ("llama.cpp", path, idle, low)
     if key in _SHARED:
         return _SHARED[key]

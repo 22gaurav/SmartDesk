@@ -86,7 +86,8 @@ for _concept, _phrases in {
     "spreadsheet": ["spreadsheets", "excel files", "excel sheets", "sheets", "csv files"],
     "presentation": ["presentations", "slides", "slide decks", "powerpoints", "decks"],
     "text": ["notes", "text files", "markdown files"],
-    "code": ["code", "source code", "code files", "scripts", "source files", "programming files"],
+    "code": ["code", "source code", "code files", "scripts", "source files", "programming files",
+             "coding", "coding files", "programming", "programming stuff", "my code"],
     "archive": ["archives", "zip files", "zips", "compressed files"],
     "video": ["videos", "movies", "video files", "recordings", "screen recordings"],
     "audio": ["music", "songs", "audio", "audio files", "sound files", "podcasts"],
@@ -116,6 +117,14 @@ STOP = {"all", "the", "my", "of", "any", "every", "files", "file", "items", "ite
         "to", "for", "about", "with", "at", "by", "related", "me", "we", "is", "are"}
 
 _NAME_MAX = 50
+
+WORK_WORDS = {"job", "work", "office", "my job", "work related", "job related", "office related",
+              "professional", "business", "company", "career"}
+WORK_KEYWORDS = {"job", "work", "office", "offer", "salary", "payslip", "appointment",
+                 "employment", "company", "meeting", "client", "project", "report", "resume"}
+PERSONAL_WORDS_SEL = {"personal", "private", "home", "family", "personal life"}
+PERSONAL_KEYWORDS = {"personal", "family", "home", "travel", "trip", "hotel", "ticket",
+                     "medical", "passport", "aadhaar", "bank", "insurance"}
 
 
 @dataclass
@@ -334,6 +343,10 @@ def _check(o: Operation) -> str:
 
 
 def default_name(sel: Selector) -> str:
+    if set(sel.keywords) == WORK_KEYWORDS:
+        return "Work"
+    if set(sel.keywords) == PERSONAL_KEYWORDS:
+        return "Personal"
     for c in sel.categories:
         if c in DEFAULT_NAMES:
             return DEFAULT_NAMES[c]
@@ -370,8 +383,17 @@ def phrase_to_selector(phrase: str) -> Selector:
     text = raw.lower().strip(" .,!?:;\"'“”")
     text = re.sub(r"^(?:all|any|every|each)\s+(?:of\s+)?", "", text)
     text = re.sub(r"^(?:the|my|our)\s+", "", text)
-    text = re.sub(r"\s+(?:here|on (?:the|my) desktop|in (?:this|the) folder)$", "", text)
+    text = re.sub(r"\s+(?:here|on (?:the|my) desktop|in (?:this|the|my) "
+                  r"(?:folder|directory|desktop|document|place|location))$", "", text)
+    text = re.sub(r"^(?:all|the|my|our)\s+", "", text)
+    # "coding things", "job stuff", "work related files": the filler word adds nothing.
+    text = re.sub(r"\s+(?:things|stuff|items|related stuff|related things|related files|"
+                  r"related documents|related)$", "", text).strip() or text
     text = text.strip()
+    if text in WORK_WORDS:
+        return Selector(keywords=sorted(WORK_KEYWORDS), description="work, job and office files")
+    if text in PERSONAL_WORDS_SEL:
+        return Selector(keywords=sorted(PERSONAL_KEYWORDS), description="personal and family files")
     for phrase_ in sorted(CONCEPT_ALIASES, key=len, reverse=True):
         if re.fullmatch(rf"(?:my\s+|the\s+|all\s+)?{re.escape(phrase_)}(?:\s+files?)?", text):
             concept = CONCEPT_ALIASES[phrase_]
@@ -427,6 +449,9 @@ def split_clauses(text: str) -> list[str]:
     text = re.sub(r"^(?:please|pls|kindly|can you|could you)\s+", "", text, flags=re.I)
     text = re.sub(r"^(?:in|for|inside)\s+(?:this|the|my)\s+(?:folder|desktop|directory)\s*,?\s*",
                   "", text, flags=re.I)
+    text = re.sub(r"\b(?:in|inside|from)\s+(?:this|the|my)\s+(?:folder|directory|desktop|document)\b",
+                  "", text, flags=re.I)
+    text = re.sub(r"\s{2,}", " ", text)
     parts = re.split(r"\s*(?:;|\.(?:\s+|$)|\n)\s*", text)
     out: list[str] = []
     for p in parts:
@@ -434,14 +459,17 @@ def split_clauses(text: str) -> list[str]:
         if not p:
             continue
         # "..., another for X, and another for Y" / "... and one more for X"
-        sub = re.split(r",?\s*(?:and\s+)?(?:then\s+)?(?=\b(?:another|one more|a third|a second|"
+        sub = re.split(r",?\s*(?:and\s+)?(?:then\s+)?(?<!\bin )(?<!\binto )(?<!\binside )(?=\b(?:another|one more|a third|a second|"
                        r"also (?:create|make|put|move|keep)|then (?:create|make|put|move))\b)"
                        r"|,?\s+(?:and|but)\s+(?:then\s+|also\s+|please\s+)?(?=(?:do\s*n[o']?t|don'?t|"
                        r"never|keep|leave|exclude|ignore|rename|merge|combine|organi[sz]e|sort|"
                        r"put|move|create|make|group|separate)\b)",
                        p, flags=re.I)
-        out += [s.strip(" ,.") for s in sub if s.strip(" ,.")]
-    return out
+        for piece in sub:
+            out += re.split(r"(?<=\bfolder)(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:then\s+)?", piece,
+                            flags=re.I)
+        out = [x for x in out if x.strip(" ,.")]
+    return [x.strip(" ,.") for x in out]
 
 
 def _parse_clause(clause: str, seq: int) -> list[Operation]:
@@ -540,6 +568,20 @@ def _parse_clause(clause: str, seq: int) -> list[Operation]:
         what = m["what"]
         sel = phrase_to_selector(what)
         name = _folder_name(m["name"] or m["name2"] or "") or default_name(sel)
+        return [op("create_group", name=name, match=sel)]
+    # "I want my images in one folder", "document images in another folder",
+    # "all the coding things to be in 1 folder (called Code)"
+    m = re.match(r"^(?:(?:i|we)\s+(?:want|would like|need)\s+(?:to\s+(?:have|keep|put|see)\s+)?|"
+                 r"(?:please\s+)?(?:put|keep|have)\s+)?(?P<what>.+?)\s+"
+                 r"(?:(?:to\s+be|should\s+be|should\s+go|to\s+go|go|goes|are|will\s+be|be)\s+)?"
+                 r"(?:in|into|inside|under)\s+(?:(?:a|one|1|another|an other|one more|a single|"
+                 r"single|a separate|separate|its own|their own|its|a new|new|different|"
+                 r"a different|second|third|fourth|the second|the third)\s+)+"
+                 r"(?:new\s+|separate\s+)?folder"
+                 r"(?:\s*,?\s*(?:called|named)\s+" + _NAME + r")?$", c, re.I)
+    if m:
+        sel = phrase_to_selector(m["what"])
+        name = _folder_name(m["name"] or "") or default_name(sel)
         return [op("create_group", name=name, match=sel)]
     # group X together
     m = re.match(r"^(?:group|collect|gather|bundle)\s+(?:all\s+)?(?:the\s+|my\s+)?(?P<what>.+?)"

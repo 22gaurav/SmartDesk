@@ -40,14 +40,20 @@ jobs:
           python -m pip install --upgrade pip wheel
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r requirements.txt
-      - name: Optional local LLM engine (prebuilt llama.cpp wheel)
-        continue-on-error: true
+      - name: Local LLM engine (llama.cpp built for any x64 CPU with AVX2)
+        # The prebuilt CPU wheel is compiled for the build machine's newest instructions
+        # and crashes ("illegal instruction") on many PCs, so build a portable one.
+        env:
+          CMAKE_ARGS: "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_OPENMP=OFF"
+          FORCE_CMAKE: "1"
         run: |
-          python -m pip install --only-binary=:all: --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements-llm.txt
+          python -m pip install --no-binary llama-cpp-python --no-cache-dir -r requirements-llm.txt
       - name: Tests (incl. real Explorer, Credential Manager and no-replace rename)
         env:
           SMARTDESK_WIN_IT_WRITE: "1"
         run: python -m pytest -v tests
+      - name: Fetch the models shipped inside the app (MiniLM + Qwen2.5 1.5B)
+        run: python tools/fetch_models.py
       - name: Build with PyInstaller
         run: python -m PyInstaller --noconfirm SmartDeskAI.spec
       - name: Self-test the packaged app (model + faiss + torch)
@@ -100,13 +106,19 @@ jobs:
           python -m pip install --upgrade pip wheel
           python -m pip install --prefer-binary -r requirements.txt
           python -m pip list | grep -i -E "^(torch|numpy|pymupdf|sentence|transformers|faiss|setuptools|pyinstaller) "
-      - name: Optional local LLM engine (prebuilt llama.cpp wheel, Metal on Apple Silicon)
-        continue-on-error: true
+      - name: Local LLM engine (Metal wheel on Apple Silicon, portable AVX2 build on Intel)
         run: |
-          idx=https://abetlen.github.io/llama-cpp-python/whl/$([ "$SMARTDESK_ARCH" = arm64 ] && echo metal || echo cpu)
-          python -m pip install --only-binary=:all: --extra-index-url "$idx" -r requirements-llm.txt
+          if [ "$SMARTDESK_ARCH" = arm64 ]; then
+            python -m pip install --only-binary=:all: --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/metal -r requirements-llm.txt
+          else
+            CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_METAL=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_OPENMP=OFF" \
+              FORCE_CMAKE=1 python -m pip install --no-binary llama-cpp-python --no-cache-dir -r requirements-llm.txt
+          fi
       - name: Tests
         run: python -m pytest -q tests
+      - name: Fetch the models shipped inside the app
+        # Intel Macs have no PyTorch, so they ship only the local LLM.
+        run: python tools/fetch_models.py $([ "$SMARTDESK_ARCH" = x86_64 ] && echo --no-minilm)
       - name: Build with PyInstaller
         run: |
           python -m PyInstaller --noconfirm SmartDeskAI.spec

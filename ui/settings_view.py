@@ -262,12 +262,13 @@ class SettingsView(QWidget):
         ok, why = llm.available()
         if ok:
             state = "loaded" if llm.loaded else "ready (loads on first use)"
-            self.llm_status.setText(f"{llm.name}: {state}.")
+            shipped = " Included with the app." if local_llm.bundled_model_key() else ""
+            self.llm_status.setText(f"{llm.name}: {state}.{shipped}")
         else:
             self.llm_status.setText(f"{llm.name}: {why}. Common instructions still work "
                                     "without it.")
         self.download_btn.setVisible(self.llm_backend.currentText() == "llama.cpp"
-                                     and not self.llm_path.text().strip())
+                                     and not self.llm_path.text().strip() and not ok)
 
     def browse_model(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Choose a GGUF model", "",

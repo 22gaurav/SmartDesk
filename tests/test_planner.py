@@ -168,3 +168,15 @@ def test_keep_in_place_wins_within_one_instruction(analyzed):
     assert "Scripts" not in groups
     assert all(not k.endswith(".py") or k in res.excluded for k in res.excluded)
     assert sum(1 for k in res.excluded if k.endswith(".py")) == 3
+
+
+def test_list_of_one_folder_each_sentence(analyzed):
+    """A real user's phrasing: items 'in one folder', '… in another folder'."""
+    _, an, res = analyzed
+    groups = run(an, res, "I want all the coding things in this directory to be in 1 folder, my "
+                          "images in one folder, document images in another folder, and my job "
+                          "things in another folder")
+    assert {"Code", "Images", "Document Images"} <= set(groups)
+    assert {"receipt_cafe_2024-03-02.jpg", "scan_passport_page.png"} <= groups["Document Images"]
+    assert not groups["Images"] & groups["Document Images"]
+    assert any(n.endswith(".py") for n in groups["Code"])
