@@ -73,7 +73,9 @@ def selftest(out: Path) -> int:
 
         report["rule_parser"] = len(parse_instruction(
             "one folder for receipts, another for document images").operations) == 2
-        report["llama_cpp"] = llama_cpp_installed()
+        from integrations.local_llm import llama_cpp_usable
+
+        report["llama_cpp"] = llama_cpp_installed() and llama_cpp_usable()
         if report["llama_cpp"]:
             import llama_cpp
 
@@ -83,7 +85,8 @@ def selftest(out: Path) -> int:
 
         report["bundled_minilm"] = bundled_minilm() is not None
         report["bundled_llm"] = bundled_model_key() or None
-        llm_ok = True
+        # A shipped model needs an engine that runs on this processor.
+        llm_ok = not report["bundled_llm"] or report["llama_cpp"]
         if report["bundled_llm"] and report["llama_cpp"]:
             # The shipped model must really answer inside the packaged app.
             from integrations.local_llm import LocalLLM, LlamaCppBackend, model_path
@@ -108,7 +111,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo", action="store_true", help="use a generated sample desktop")
     parser.add_argument("--screenshot", metavar="PNG", help=argparse.SUPPRESS)
     parser.add_argument("--selftest", metavar="JSON", help=argparse.SUPPRESS)
+    parser.add_argument("--probe-llama", action="store_true", help=argparse.SUPPRESS)
     args, _ = parser.parse_known_args(argv)
+    if args.probe_llama:                      # run in a child process: may crash
+        from integrations.local_llm import probe_llama_cpp
+
+        return probe_llama_cpp()
 
     setup_logging()
     if args.selftest:                         # used by CI on the packaged app

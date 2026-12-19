@@ -95,11 +95,82 @@ def bundled_model_key() -> str:
 
 
 def llama_cpp_installed() -> bool:
+    """Whether llama-cpp-python is present (without loading its native library)."""
+    import importlib.util
+
     try:
-        import llama_cpp  # noqa: F401
-        return True
+        return importlib.util.find_spec("llama_cpp") is not None
     except Exception:
         return False
+
+
+_USABLE: bool | None = None
+
+
+def probe_command() -> list[str]:
+    import sys
+
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--probe-llama"]
+    main = Path(__file__).resolve().parent.parent / "main.py"
+    return [sys.executable, str(main), "--probe-llama"]
+
+
+def llama_cpp_usable() -> bool:
+    """Whether llama.cpp runs on this CPU, checked once in a separate process.
+
+    A llama.cpp build that uses CPU instructions this machine lacks crashes the whole
+    process ("illegal instruction"), so it is never loaded in the app before this passes.
+    """
+    global _USABLE
+    if _USABLE is not None:
+        return _USABLE
+    if not llama_cpp_installed():
+        _USABLE = False
+        return False
+    import subprocess
+    import sys
+
+    marker = cache_dir() / "llm" / "llama_cpp_probe.json"
+    stamp = ""
+    try:
+        import importlib.metadata as md
+
+        stamp = f"{md.version('llama_cpp_python')}|{sys.executable}|{os.path.getmtime(sys.executable)}"
+    except Exception:
+        stamp = sys.executable
+    try:
+        cached = json.loads(marker.read_text())
+        if cached.get("stamp") == stamp:
+            _USABLE = bool(cached.get("ok"))
+            return _USABLE
+    except Exception:
+        pass
+    flags = 0x08000000 if sys.platform == "win32" else 0        # CREATE_NO_WINDOW
+    try:
+        r = subprocess.run(probe_command(), capture_output=True, timeout=90, creationflags=flags)
+        _USABLE = r.returncode == 0
+        if not _USABLE:
+            log.warning("llama.cpp does not run on this computer (exit %s): %s",
+                        r.returncode, r.stderr.decode(errors="replace")[-400:])
+    except Exception as exc:
+        log.warning("llama.cpp probe failed: %s", exc)
+        _USABLE = False
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"stamp": stamp, "ok": _USABLE}))
+    except Exception:
+        pass
+    return _USABLE
+
+
+def probe_llama_cpp() -> int:
+    """Body of `--probe-llama`: load the native library and touch it."""
+    import llama_cpp
+
+    llama_cpp.llama_backend_init()
+    llama_cpp.llama_supports_gpu_offload()
+    return 0
 
 
 def download_model(key: str, progress: Callable[[str, float], None] | None = None,
@@ -148,6 +219,8 @@ class LlamaCppBackend:
     def available(self) -> tuple[bool, str]:
         if not llama_cpp_installed():
             return False, "llama-cpp-python is not installed"
+        if not llama_cpp_usable():
+            return False, "the llama.cpp engine does not run on this computer's processor"
         if not self.path.is_file():
             return False, f"Model file not found: {self.path.name} (download it in Settings)"
         return True, ""
