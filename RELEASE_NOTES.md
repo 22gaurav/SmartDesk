@@ -1,7 +1,13 @@
+## What's new in 1.1.1
+
+- **Everything is included.** The local AI model (Qwen2.5 1.5B) and the grouping model (MiniLM) now ship inside the app, so it works right after unzipping with nothing to download. Intel Macs include the local AI model; they keep the built-in grouping engine.
+- **Understands more everyday phrasing**, such as "my images in one folder, document images in another folder, and my job things in another folder". The narrower rule wins, so document images don't also land in Images.
+- If Ollama is running, it can be used as the AI engine instead.
+
 ## What's new in 1.1
 
 - **Tell SmartDesk what you want.** Type instructions such as "create one folder for the applications I made, another for my receipts, and another for document images", then refine the plan: "merge Projects and Applications", "keep screenshots outside all folders", "organize receipts by year", "separate personal and office documents", "do not move Python files", "rename Programming to Development". Your instructions come first; everything else is grouped automatically. You still see the full preview and approve every change, and History can undo it.
-- **Optional local AI model** (llama.cpp, or Ollama if you have it) for free-form instructions and tricky files. Download it once in **Settings → Local AI model**. It runs on your computer, frees its memory when idle, and can only change the preview. Common instructions work without it.
+- **Optional local AI model** (llama.cpp, or Ollama if you have it) for free-form instructions and tricky files. It is included in the download (from 1.1.1). It runs on your computer, frees its memory when idle, and can only change the preview. Common instructions work without it.
 - **Better grouping**: receipts and scans are recognised from their content and appearance (photographed receipts, ID pages), near-duplicate images stay together, software project folders and installers can be grouped as applications, and large folders (5,000 files) are analysed in seconds instead of minutes.
 - **Windows desktop arrangement fixed**: Public Desktop shortcuts, Recycle Bin and other system icons are now part of the layout, so icons no longer land on top of each other or get pushed around by Explorer. Multiple monitors, DPI scaling and any taskbar position are handled.
 - **Low-memory mode** for computers with less than 6 GB of RAM (on automatically).

@@ -10,6 +10,8 @@ takes milliseconds plus at most one short LLM call.
 """
 from __future__ import annotations
 
+import dataclasses
+
 import logging
 import os
 import time
@@ -156,6 +158,15 @@ class Analyzer:
             llm = make_local_llm(s)
             if llm is not None and llm.available()[0]:
                 return llm
+            # No model file yet: use Ollama if it is running with a chat model.
+            from integrations.local_llm import find_ollama_model
+
+            model = find_ollama_model(s.ollama_url, s.ollama_model)
+            if model:
+                alt = dataclasses.replace(s, llm_backend="Ollama", ollama_model=model)
+                llm = make_local_llm(alt)
+                if llm is not None and llm.available()[0]:
+                    return llm
         except Exception as exc:
             log.info("local LLM unavailable: %s", exc)
         return None

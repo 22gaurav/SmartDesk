@@ -139,6 +139,19 @@ def file_month(item: ScanItem, extracted: Extracted | None) -> str:
 
 
 # ----------------------------------------------------------------------------- planner
+NARROW_CATEGORIES = {"document_image", "photo", "screenshot", "receipt", "resume", "project",
+                     "application"}
+
+
+def _specificity(sel) -> int:
+    """2 = narrow concept, 1 = broad type or extension, 0 = free keywords only."""
+    if set(sel.categories) & NARROW_CATEGORIES:
+        return 2
+    if sel.categories or sel.extensions:
+        return 1
+    return 0
+
+
 class Planner:
     def __init__(self, corpus: Corpus, params: ClusterParams | None = None,
                  decider: Decider | None = None, namer: Namer | None = None) -> None:
@@ -187,6 +200,16 @@ class Planner:
                 tied = [int(k) for k in order if col[k] > 0 and col[best] - col[k] <= TIE_MARGIN
                         and bops[k].op == "create_group"]
                 if len(tied) > 1 and bops[best].op == "create_group":
+                    # "document images" is more specific than "images": the narrower rule wins.
+                    spec = [_specificity(bops[k].match) for k in tied]
+                    top = max(spec)
+                    narrow = [k for k, sp in zip(tied, spec) if sp == top]
+                    if len(narrow) == 1:
+                        best, tied = narrow[0], narrow
+                    else:
+                        tied = narrow
+                if len(tied) > 1 and bops[best].op == "create_group":
+                    best = tied[0] if best not in tied else best
                     ambiguous.append((i, tied))
                 decided[i] = bops[best].name if bops[best].op == "create_group" else ""
                 by_op[i] = bops[best]

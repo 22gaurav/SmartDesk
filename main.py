@@ -33,6 +33,7 @@ def selftest(out: Path) -> int:
     faiss and torch) that only show up in a frozen build.
     """
     import json
+    import time
     import traceback
 
     report: dict = {"platform": sys.platform, "frozen": bool(getattr(sys, "frozen", False))}
@@ -72,12 +73,33 @@ def selftest(out: Path) -> int:
 
         report["rule_parser"] = len(parse_instruction(
             "one folder for receipts, another for document images").operations) == 2
-        report["llama_cpp"] = llama_cpp_installed()
+        from integrations.local_llm import llama_cpp_usable
+
+        report["llama_cpp"] = llama_cpp_installed() and llama_cpp_usable()
         if report["llama_cpp"]:
             import llama_cpp
 
             report["llama_cpp_gpu"] = bool(llama_cpp.llama_supports_gpu_offload())
-        report["ok"] = report.get("ok") and report["rule_parser"]
+        from core.bundled import bundled_minilm
+        from integrations.local_llm import bundled_model_key
+
+        report["bundled_minilm"] = bundled_minilm() is not None
+        report["bundled_llm"] = bundled_model_key() or None
+        # A shipped model needs an engine that runs on this processor.
+        llm_ok = not report["bundled_llm"] or report["llama_cpp"]
+        if report["bundled_llm"] and report["llama_cpp"]:
+            # The shipped model must really answer inside the packaged app.
+            from integrations.local_llm import LocalLLM, LlamaCppBackend, model_path
+
+            t0 = time.perf_counter()
+            llm = LocalLLM(LlamaCppBackend(model_path(report["bundled_llm"]), n_ctx=2048),
+                           idle_seconds=0)
+            ops, _ = llm.parse_instruction("Put all my receipts in one folder called Bills.", [])
+            llm.unload()
+            report["bundled_llm_ops"] = [o.describe() for o in ops]
+            report["bundled_llm_seconds"] = round(time.perf_counter() - t0, 1)
+            llm_ok = bool(ops)
+        report["ok"] = report.get("ok") and report["rule_parser"] and llm_ok
     except Exception:
         report.update(ok=False, error=traceback.format_exc())
     out.write_text(json.dumps(report, indent=2))
@@ -89,7 +111,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo", action="store_true", help="use a generated sample desktop")
     parser.add_argument("--screenshot", metavar="PNG", help=argparse.SUPPRESS)
     parser.add_argument("--selftest", metavar="JSON", help=argparse.SUPPRESS)
+    parser.add_argument("--probe-llama", action="store_true", help=argparse.SUPPRESS)
     args, _ = parser.parse_known_args(argv)
+    if args.probe_llama:                      # run in a child process: may crash
+        from integrations.local_llm import probe_llama_cpp
+
+        return probe_llama_cpp()
 
     setup_logging()
     if args.selftest:                         # used by CI on the packaged app

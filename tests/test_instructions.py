@@ -97,3 +97,19 @@ def test_create_group_with_only_a_name_reads_the_name():
 def test_operation_round_trip():
     o = ops("Organize receipts by year")[0]
     assert Operation.from_dict(o.to_dict()) == o
+
+
+@pytest.mark.parametrize("text,names", [
+    ("I want all the coding things in this document to be in 1 folder, my images in one folder, "
+     "document images in another folder, and my job things in another folder",
+     ["Code", "Images", "Document Images", "Work"]),
+    ("put my screenshots in one folder and my pdfs in another folder called Papers",
+     ["Screenshots", "Papers"]),
+    ("I want my personal stuff in one folder and office stuff in another folder",
+     ["Personal", "Work"]),
+])
+def test_one_folder_each_lists(text, names):
+    r = parse_instruction(text)
+    assert not r.unparsed
+    assert [o.name for o in r.operations] == names
+    assert all(o.op == "create_group" for o in r.operations)
